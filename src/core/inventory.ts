@@ -31,7 +31,7 @@ function sanitizeStack(value: unknown): ItemStack | null {
   return { itemId, count };
 }
 
-function sanitizeSlots(value: unknown, size: number): Array<ItemStack | null> {
+export function sanitizeSlots(value: unknown, size: number): Array<ItemStack | null> {
   const slots = new Array<ItemStack | null>(size).fill(null);
   if (!Array.isArray(value)) return slots;
   const limit = Math.min(size, value.length);

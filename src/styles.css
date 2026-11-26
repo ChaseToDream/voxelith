@@ -248,6 +248,14 @@ canvas#gl {
   gap: 4px;
 }
 
+.inv-hidden {
+  display: none !important;
+}
+
+.inv-grid-chest {
+  margin-bottom: 8px;
+}
+
 .inv-craft-row {
   display: flex;
   align-items: center;

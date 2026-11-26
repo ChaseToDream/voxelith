@@ -59,6 +59,20 @@ export const RECIPES: readonly Recipe[] = [
     ],
     result: { itemId: Block.STONE_BRICK, count: 9 },
   },
+  {
+    id: 'chest',
+    ingredients: [
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+    ],
+    result: { itemId: Block.CHEST, count: 1 },
+  },
 ];
 
 /** 无序匹配：非空格物品 ID 排序后与配方 ingredients 完全一致。 */

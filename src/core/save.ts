@@ -1,3 +1,5 @@
+import { sanitizeChests } from './chests';
+import type { SerializedChests } from './chests';
 import { sanitizeDrops } from './drops';
 import type { SerializedDrop } from './drops';
 import { Inventory, sanitizeSerializedInventory } from './inventory';
@@ -22,6 +24,8 @@ export interface SaveV2 {
   inventory: SerializedInventory;
   /** 地面掉落物；旧 v2 存档缺省为空。 */
   drops: SerializedDrop[];
+  /** 储物箱内容，键为 `x,y,z`；旧 v2 缺省为空。 */
+  chests: SerializedChests;
   edits: Record<string, Array<[number, number]>>;
 }
 
@@ -128,6 +132,7 @@ function normalizeV2(value: SaveV2): SaveV2 {
     worldTime: value.worldTime,
     inventory: sanitizeSerializedInventory(value.inventory),
     drops: sanitizeDrops(value.drops),
+    chests: sanitizeChests(value.chests),
     edits: value.edits,
   };
 }
@@ -148,6 +153,7 @@ export function loadSave(): SaveV2 | null {
     worldTime: rawV1.worldTime,
     inventory: Inventory.createStarter(rawV1.hotbar.index).serialize(),
     drops: [],
+    chests: {},
     edits: rawV1.edits,
   };
 

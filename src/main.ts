@@ -1,6 +1,7 @@
 import './styles.css';
 import * as THREE from 'three';
 import { Block } from './core/blocks';
+import { ChestStore, chestKey } from './core/chests';
 import { DEFAULT_WORLD_TIME, MAX_DELTA, MAX_RAY_DISTANCE, WATER_LEVEL } from './core/constants';
 import { DropSystem } from './core/drops';
 import { Inventory } from './core/inventory';
@@ -38,6 +39,7 @@ interface VoxelithDevApi {
   getDrops: () => unknown;
   spawnDrop: (itemId: number, count: number, x: number, y: number, z: number) => number | null;
   clearDrops: () => void;
+  getChest: (x: number, y: number, z: number) => unknown;
 }
 
 declare global {
@@ -72,6 +74,8 @@ async function boot(): Promise<void> {
   const selection = new SelectionBox(scene);
   const drops = new DropSystem();
   drops.restoreDrops(saved?.drops ?? []);
+  const chestStore = new ChestStore();
+  chestStore.restore(saved?.chests ?? {});
   const dropRenderer = new DropRenderer(scene, atlas);
 
   const pool = new WorkerPool();
@@ -99,6 +103,7 @@ async function boot(): Promise<void> {
       },
       inventory: inventory.serialize(),
       drops: drops.exportDrops(),
+      chests: chestStore.serialize(),
       edits: world.exportEdits(),
     });
   }
@@ -262,6 +267,16 @@ async function boot(): Promise<void> {
     openOverlay('workbench');
   }
 
+  function openChest(hit: RaycastHit): void {
+    if (!ready || paused || inventoryOpen) return;
+    const slots = chestStore.getOrCreate(chestKey(hit.x, hit.y, hit.z));
+    inventoryOpen = true;
+    inventoryUI.openChest(slots);
+    hudEl?.classList.add('inventory-open');
+    hintEl?.classList.add('hidden');
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
   function closeInventory(): void {
     if (!inventoryOpen) return;
     inventoryOpen = false;
@@ -332,15 +347,30 @@ async function boot(): Promise<void> {
 
     if (event.button === 0) {
       if (currentHit && breakBlock(world, currentHit)) {
-        drops.spawnFromBlock(
-          currentHit.blockId,
-          currentHit.x,
-          currentHit.y,
-          currentHit.z,
-        );
+        const hit = currentHit;
+        if (hit.blockId === Block.CHEST) {
+          const contents = chestStore.remove(chestKey(hit.x, hit.y, hit.z));
+          if (contents) {
+            for (const slot of contents) {
+              if (!slot) continue;
+              drops.spawn(slot.itemId, slot.count, hit.x + 0.5, hit.y + 0.8, hit.z + 0.5, {
+                vx: (Math.random() - 0.5) * 1.2,
+                vy: 2.2,
+                vz: (Math.random() - 0.5) * 1.2,
+              });
+            }
+          }
+        }
+        drops.spawnFromBlock(hit.blockId, hit.x, hit.y, hit.z);
+        scheduleSave();
       }
       event.preventDefault();
     } else if (event.button === 2) {
+      if (currentHit?.blockId === Block.CHEST) {
+        openChest(currentHit);
+        event.preventDefault();
+        return;
+      }
       if (currentHit?.blockId === Block.WORKBENCH) {
         openWorkbench();
         event.preventDefault();
@@ -461,6 +491,14 @@ async function boot(): Promise<void> {
       spawnDrop: (itemId: number, count: number, x: number, y: number, z: number) =>
         drops.spawn(itemId, count, x, y, z)?.id ?? null,
       clearDrops: () => drops.clear(),
+      getChest: (x: number, y: number, z: number) => {
+        const slots = chestStore.get(chestKey(x, y, z));
+        return slots
+          ? slots.map((slot) =>
+              slot ? { itemId: slot.itemId, count: slot.count } : null,
+            )
+          : null;
+      },
     };
   }
 
@@ -545,7 +583,7 @@ async function boot(): Promise<void> {
           `fly ${player.fly ? 1 : 0}  ground ${player.grounded ? 1 : 0}  ` +
           `water ${player.inWater ? 1 : 0}\n` +
           `chunks ${worldStats.loadedChunks}  meshes ${meshCounts.opaque}+${meshCounts.transparent}  ` +
-          `drops ${drops.drops.length}  ` +
+          `drops ${drops.drops.length}  chests ${chestStore.size}  ` +
           `dirty ${meshStats.dirty}  mesh+ ${meshStats.inFlight}\n` +
           `seed ${world.seed}  time ${dayNight.getClock()} (${dayNight.time.toFixed(2)})  ` +
           `slot ${inventory.selected + 1} ${hotbar.selectedName} ` +
