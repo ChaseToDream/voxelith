@@ -73,6 +73,80 @@ export const RECIPES: readonly Recipe[] = [
     ],
     result: { itemId: Block.CHEST, count: 1 },
   },
+  {
+    id: 'wood-helmet',
+    ingredients: [Block.PLANKS, Block.PLANKS, Block.PLANKS, Block.PLANKS, Block.PLANKS],
+    result: { itemId: Item.WOOD_HELMET, count: 1 },
+  },
+  {
+    id: 'wood-chestplate',
+    ingredients: [
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Item.STICK,
+    ],
+    result: { itemId: Item.WOOD_CHESTPLATE, count: 1 },
+  },
+  {
+    id: 'wood-leggings',
+    ingredients: [
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+      Block.PLANKS,
+    ],
+    result: { itemId: Item.WOOD_LEGGINGS, count: 1 },
+  },
+  {
+    id: 'wood-boots',
+    ingredients: [Block.PLANKS, Block.PLANKS, Block.PLANKS, Item.STICK],
+    result: { itemId: Item.WOOD_BOOTS, count: 1 },
+  },
+  {
+    id: 'stone-helmet',
+    ingredients: [Block.STONE, Block.STONE, Block.STONE, Block.STONE, Block.STONE],
+    result: { itemId: Item.STONE_HELMET, count: 1 },
+  },
+  {
+    id: 'stone-chestplate',
+    ingredients: [
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+    ],
+    result: { itemId: Item.STONE_CHESTPLATE, count: 1 },
+  },
+  {
+    id: 'stone-leggings',
+    ingredients: [
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+      Block.STONE,
+    ],
+    result: { itemId: Item.STONE_LEGGINGS, count: 1 },
+  },
+  {
+    id: 'stone-boots',
+    ingredients: [Block.STONE, Block.STONE, Block.STONE, Block.STONE],
+    result: { itemId: Item.STONE_BOOTS, count: 1 },
+  },
 ];
 
 /** 无序匹配：非空格物品 ID 排序后与配方 ingredients 完全一致。 */

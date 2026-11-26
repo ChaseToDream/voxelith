@@ -1,6 +1,6 @@
 import type { ChestSlots } from '../core/chests';
 import type { Inventory, ItemStack, SlotArea } from '../core/inventory';
-import { getItemDef } from '../core/items';
+import { ARMOR_SLOTS, ARMOR_SLOT_NAMES, getItemDef } from '../core/items';
 import { craftAll, craftOnce, matchRecipe, RECIPES } from '../core/recipes';
 import type { Recipe } from '../core/recipes';
 
@@ -8,7 +8,7 @@ export interface InventoryUIOptions {
   onChange?: () => void;
 }
 
-type UiSlotArea = SlotArea | 'craft' | 'output' | 'chest';
+type UiSlotArea = SlotArea | 'craft' | 'output' | 'chest' | 'armor';
 type UiMode = 'inventory' | 'workbench' | 'chest';
 
 function createDiv(className: string): HTMLDivElement {
@@ -65,6 +65,13 @@ export class InventoryUI {
       chestGrid.appendChild(this.createSlot('chest', index));
     }
     this.chestSectionEl.append(chestLabel, chestGrid);
+
+    const armorLabel = createDiv('inv-section');
+    armorLabel.textContent = '护甲';
+    const armorRow = createDiv('inv-armor-row');
+    for (let index = 0; index < ARMOR_SLOTS.length; index += 1) {
+      armorRow.appendChild(this.createSlot('armor', index));
+    }
 
     this.craftLabelEl = createDiv('inv-section');
     this.craftLabelEl.textContent = '合成';
@@ -129,7 +136,8 @@ export class InventoryUI {
 
     const note = createDiv('inv-note');
     this.noteEl = note;
-    note.textContent = 'Shift 点击快捷移动/连续合成 · 右键分堆或放 1 个 · E / Esc 关闭';
+    note.textContent =
+      'Shift 点击快捷移动/连续合成 · 右键分堆或放 1 个 · 选中苹果右键食用 · E / Esc 关闭';
 
     const close = document.createElement('button');
     close.type = 'button';
@@ -140,6 +148,8 @@ export class InventoryUI {
     card.append(
       this.titleEl,
       this.chestSectionEl,
+      armorLabel,
+      armorRow,
       this.craftLabelEl,
       this.craftRowEl,
       this.recipesEl,
@@ -198,7 +208,7 @@ export class InventoryUI {
     this.noteEl.textContent =
       mode === 'chest'
         ? 'Shift 点击快速移动 · 右键分堆或放 1 个 · E / Esc 关闭'
-        : 'Shift 点击快捷移动/连续合成 · 右键分堆或放 1 个 · E / Esc 关闭';
+        : 'Shift 点击快捷移动/连续合成 · 右键分堆或放 1 个 · 选中苹果右键食用 · E / Esc 关闭';
 
     this.root.classList.remove('hidden');
     this.mouseX = window.innerWidth / 2;
@@ -300,6 +310,7 @@ export class InventoryUI {
   private stackFor(area: UiSlotArea, index: number): ItemStack | null {
     if (area === 'craft') return this.craftGrid[index] ?? null;
     if (area === 'chest') return this.chestSlots?.[index] ?? null;
+    if (area === 'armor') return this.inventory.getArmorSlot(index);
     if (area === 'output') {
       const recipe = this.currentRecipe();
       return recipe
@@ -339,11 +350,18 @@ export class InventoryUI {
 
         if (area === 'output') {
           element.title = `点击合成：${def.name} ×${stack.count}`;
+        } else if (area === 'armor') {
+          element.title = `${ARMOR_SLOT_NAMES[ARMOR_SLOTS[index]]}：${def.name}`;
         } else {
           element.title = `${def.name} ×${stack.count}`;
         }
       } else {
-        element.title = area === 'output' ? '无匹配配方' : '空槽';
+        element.title =
+          area === 'output'
+            ? '无匹配配方'
+            : area === 'armor'
+              ? `${ARMOR_SLOT_NAMES[ARMOR_SLOTS[index]]}（空）`
+              : '空槽';
       }
     }
 
@@ -414,6 +432,41 @@ export class InventoryUI {
     return remaining;
   }
 
+  private handleArmorSlotMouseDown(index: number, event: MouseEvent): void {
+    const expected = ARMOR_SLOTS[index];
+    if (!expected) return;
+
+    const equipped = this.inventory.getArmorSlot(index);
+
+    if (event.shiftKey && !this.cursor) {
+      if (!equipped) return;
+      const remaining = this.inventory.add(equipped.itemId, equipped.count);
+      this.inventory.setArmorSlot(
+        index,
+        remaining > 0 ? { ...equipped, count: remaining } : null,
+      );
+      this.commit();
+      return;
+    }
+
+    if (!this.cursor) {
+      if (!equipped) return;
+      this.cursor = equipped;
+      this.inventory.setArmorSlot(index, null);
+      this.commit();
+      return;
+    }
+
+    const cursorDef = getItemDef(this.cursor.itemId);
+    if (cursorDef?.armorSlot !== expected) return;
+
+    const held = this.cursor;
+    this.inventory.setArmorSlot(index, { itemId: held.itemId, count: 1 });
+    held.count -= 1;
+    this.cursor = held.count > 0 ? held : equipped;
+    this.commit();
+  }
+
   private readonly handleMouseMove = (event: MouseEvent): void => {
     if (!this.cursor) return;
     this.mouseX = event.clientX;
@@ -437,6 +490,11 @@ export class InventoryUI {
     this.mouseY = event.clientY;
 
     const right = event.button === 2;
+
+    if (area === 'armor') {
+      this.handleArmorSlotMouseDown(index, event);
+      return;
+    }
 
     if (area === 'output') {
       this.craft(event.shiftKey);
@@ -471,6 +529,20 @@ export class InventoryUI {
         setStack(remaining > 0 ? { ...stack, count: remaining } : null);
         this.commit();
         return;
+      }
+      if (area === 'main' || area === 'hotbar') {
+        const stack = getStack();
+        const def = stack ? getItemDef(stack.itemId) : undefined;
+        if (stack && def?.armorSlot) {
+          const slotIndex = ARMOR_SLOTS.indexOf(def.armorSlot);
+          if (slotIndex >= 0 && !this.inventory.getArmorSlot(slotIndex)) {
+            this.inventory.setArmorSlot(slotIndex, { itemId: stack.itemId, count: 1 });
+            stack.count -= 1;
+            setStack(stack.count > 0 ? stack : null);
+            this.commit();
+            return;
+          }
+        }
       }
       if (area === 'craft') {
         const stack = this.craftGrid[index];

@@ -37,7 +37,8 @@ export class DropRenderer {
       const geometry = new THREE.BoxGeometry(DROP_SIZE, DROP_SIZE, DROP_SIZE);
       remapUv(geometry, atlas.uv(def.tile));
 
-      const transparent = def.tile === 'water' || def.tile === 'glass';
+      const transparent =
+        def.tile === 'water' || def.tile === 'glass' || def.alphaTexture === true;
       const material = new THREE.MeshLambertMaterial({
         map: atlas.texture,
         transparent,

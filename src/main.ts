@@ -2,16 +2,25 @@ import './styles.css';
 import * as THREE from 'three';
 import { Block, getBlockDef } from './core/blocks';
 import { ChestStore, chestKey } from './core/chests';
-import { DEFAULT_WORLD_TIME, MAX_DELTA, MAX_RAY_DISTANCE, WATER_LEVEL } from './core/constants';
+import {
+  CHUNK_X,
+  CHUNK_Z,
+  DEFAULT_WORLD_TIME,
+  MAX_DELTA,
+  MAX_RAY_DISTANCE,
+  WATER_LEVEL,
+} from './core/constants';
 import { DropSystem } from './core/drops';
 import { Inventory } from './core/inventory';
 import { MeshScheduler } from './core/meshScheduler';
 import { createSeed, terrainHeight } from './core/noise';
-import { getItemDef } from './core/items';
+import { getItemDef, Item } from './core/items';
 import { raycastVoxels } from './core/raycast';
 import type { RaycastHit } from './core/raycast';
 import { clearSave, loadSave, writeSave } from './core/save';
 import { WorkerPool } from './core/workerPool';
+import { fallDamageFor, MAX_FOOD, MAX_HEALTH, Vitals } from './core/vitals';
+import type { DamageSource } from './core/vitals';
 import { World } from './core/world';
 import { PlayerControls } from './player/controls';
 import { breakBlock, placeBlock } from './player/interaction';
@@ -24,6 +33,7 @@ import { SelectionBox } from './render/selection';
 import { DebugPanel } from './ui/debug';
 import { Hotbar } from './ui/hotbar';
 import { InventoryUI } from './ui/inventory';
+import { SurvivalHud } from './ui/survivalHud';
 
 interface VoxelithDevApi {
   getStats: () => unknown;
@@ -35,6 +45,8 @@ interface VoxelithDevApi {
   teleport: (x: number, y: number, z: number) => void;
   flushSave: () => void;
   getInventory: () => unknown;
+  getVitals: () => unknown;
+  damage: (amount: number) => number;
   giveItem: (itemId: number, count: number) => number;
   getDrops: () => unknown;
   spawnDrop: (itemId: number, count: number, x: number, y: number, z: number) => number | null;
@@ -47,6 +59,13 @@ declare global {
     __voxelith?: VoxelithDevApi;
   }
 }
+
+const DEATH_MESSAGES: Readonly<Record<DamageSource, string>> = {
+  fall: '死因：摔落伤害',
+  drown: '死因：溺水',
+  starve: '死因：饥饿',
+  generic: '死因：未知伤害',
+};
 
 const FACING_NAMES = ['北', '东', '南', '西'];
 
@@ -111,6 +130,7 @@ async function boot(): Promise<void> {
       inventory: inventory.serialize(),
       drops: drops.exportDrops(),
       chests: chestStore.serialize(),
+      vitals: vitals.serialize(),
       edits: world.exportEdits(),
     });
   }
@@ -187,6 +207,8 @@ async function boot(): Promise<void> {
   function afterInventoryChange(): void {
     hotbar.refresh();
     inventoryUI.refresh();
+    vitals.setArmor(inventory.getArmorPoints());
+    survivalHud.update(vitals);
     scheduleSave();
   }
 
@@ -201,8 +223,24 @@ async function boot(): Promise<void> {
   let resetArmed = false;
   let resetTimer: number | null = null;
   let currentHit: RaycastHit | null = null;
+  let dead = false;
+  /** 重生后等待出生区块生成，避免穿过未加载地形。 */
+  let waitingForSpawnChunk = false;
+
+  const deathEl = document.querySelector<HTMLElement>('#death');
+  const deathCauseEl = document.querySelector<HTMLElement>('#deathCause');
+  const deathRespawnBtn = document.querySelector<HTMLButtonElement>('#deathRespawn');
+
+  const survivalHud = new SurvivalHud(hudEl);
+  const vitals = new Vitals(saved?.vitals, {
+    onDamage: () => survivalHud.flashHurt(),
+    onDeath: (source) => handleDeath(source),
+  });
+  vitals.setArmor(inventory.getArmorPoints());
+  survivalHud.update(vitals);
 
   function setPaused(value: boolean): void {
+    if (value && dead) return;
     paused = value;
     pauseEl?.classList.toggle('hidden', !value);
     if (value) {
@@ -216,7 +254,7 @@ async function boot(): Promise<void> {
   const controls = new PlayerControls(canvas, player, {
     onStart: () => hintEl?.classList.add('hidden'),
     onLockChange: (locked) => {
-      if (inventoryOpen) return;
+      if (inventoryOpen || dead) return;
 
       if (locked) {
         everLocked = true;
@@ -244,6 +282,7 @@ async function boot(): Promise<void> {
   });
 
   function resumeGame(): void {
+    if (dead) return;
     setPaused(false);
     requestPointerLock();
   }
@@ -258,8 +297,40 @@ async function boot(): Promise<void> {
     }
   }
 
+  function handleDeath(source: DamageSource): void {
+    if (dead) return;
+    dead = true;
+    waitingForSpawnChunk = false;
+    if (deathCauseEl) deathCauseEl.textContent = DEATH_MESSAGES[source];
+    deathEl?.classList.remove('hidden');
+    hintEl?.classList.add('hidden');
+    setPaused(false);
+    if (document.pointerLockElement) document.exitPointerLock();
+    survivalHud.update(vitals);
+  }
+
+  function respawnPlayer(): void {
+    if (!dead) return;
+
+    vitals.reset();
+    vitals.setArmor(inventory.getArmorPoints());
+    player.respawn(world);
+    dead = false;
+    waitingForSpawnChunk =
+      !world.getChunk(
+        Math.floor(player.x / CHUNK_X),
+        Math.floor(player.z / CHUNK_Z),
+      );
+    deathEl?.classList.add('hidden');
+    survivalHud.update(vitals);
+    scheduleSave();
+    requestPointerLock();
+  }
+
+  deathRespawnBtn?.addEventListener('click', respawnPlayer);
+
   function openOverlay(mode: 'inventory' | 'workbench'): void {
-    if (!ready || paused || inventoryOpen) return;
+    if (!ready || paused || inventoryOpen || dead) return;
     inventoryOpen = true;
     inventoryUI.open(mode);
     hudEl?.classList.add('inventory-open');
@@ -276,7 +347,7 @@ async function boot(): Promise<void> {
   }
 
   function openChest(hit: RaycastHit): void {
-    if (!ready || paused || inventoryOpen) return;
+    if (!ready || paused || inventoryOpen || dead) return;
     const slots = chestStore.getOrCreate(chestKey(hit.x, hit.y, hit.z));
     inventoryOpen = true;
     inventoryUI.openChest(slots);
@@ -294,7 +365,7 @@ async function boot(): Promise<void> {
   }
 
   window.addEventListener('keydown', (event) => {
-    if (!ready || !controls.isStarted) return;
+    if (!ready || !controls.isStarted || dead) return;
 
     if (event.code === 'KeyE') {
       if (paused) return;
@@ -351,7 +422,7 @@ async function boot(): Promise<void> {
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
   document.addEventListener('mousedown', (event) => {
     // 自动化环境可能无法获得 PointerLock；点击过画布后仍允许操作。
-    if (!ready || paused || inventoryOpen || !controls.isStarted) return;
+    if (!ready || paused || inventoryOpen || dead || !controls.isStarted) return;
 
     if (event.button === 0) {
       if (currentHit && breakBlock(world, currentHit)) {
@@ -370,6 +441,14 @@ async function boot(): Promise<void> {
           }
         }
         drops.spawnFromBlock(hit.blockId, hit.x, hit.y, hit.z);
+        if (hit.blockId === Block.LEAVES && Math.random() < 0.15) {
+          drops.spawn(Item.APPLE, 1, hit.x + 0.5, hit.y + 0.8, hit.z + 0.5, {
+            vx: (Math.random() - 0.5) * 1.2,
+            vy: 2.2,
+            vz: (Math.random() - 0.5) * 1.2,
+          });
+        }
+        vitals.addExhaustion(0.02);
         scheduleSave();
       }
       event.preventDefault();
@@ -387,9 +466,20 @@ async function boot(): Promise<void> {
 
       const stack = inventory.getSelectedStack();
       const item = stack ? getItemDef(stack.itemId) : undefined;
+      if (item?.food) {
+        if (vitals.eat(item.food.hunger, item.food.saturation)) {
+          inventory.consumeSelected(1);
+          hotbar.refresh();
+          survivalHud.update(vitals);
+          scheduleSave();
+        }
+        event.preventDefault();
+        return;
+      }
       if (item?.blockId !== undefined && placeBlock(world, player, currentHit, item.blockId)) {
         inventory.consumeSelected(1);
         hotbar.refresh();
+        vitals.addExhaustion(0.02);
         scheduleSave();
       }
       event.preventDefault();
@@ -457,6 +547,14 @@ async function boot(): Promise<void> {
               blockId: currentHit.blockId,
             }
           : null,
+        vitals: {
+          health: vitals.health,
+          food: vitals.food,
+          saturation: vitals.saturation,
+          armor: vitals.armor,
+          air: vitals.air,
+          dead: vitals.dead,
+        },
         inventoryOpen,
       }),
       getPlayer: () => ({
@@ -480,6 +578,15 @@ async function boot(): Promise<void> {
       },
       flushSave,
       getInventory: () => inventory.serialize(),
+      getVitals: () => ({
+        health: vitals.health,
+        food: vitals.food,
+        saturation: vitals.saturation,
+        armor: vitals.armor,
+        air: vitals.air,
+        dead: vitals.dead,
+      }),
+      damage: (amount: number) => vitals.damage(amount, 'generic'),
       giveItem: (itemId: number, count: number) => {
         const remaining = inventory.add(itemId, count);
         afterInventoryChange();
@@ -546,14 +653,46 @@ async function boot(): Promise<void> {
     scheduler.update(player.x, player.z);
 
     if (!ready) updateLoading();
-    else {
+    else if (!dead) {
       if (!paused && !inventoryOpen) {
-        player.update(dt, controls.input, world);
-        drops.update(dt, world, player, (itemId, count) => {
-          const remaining = inventory.add(itemId, count);
-          if (remaining !== count) afterInventoryChange();
-          return remaining;
-        }, (itemId) => inventory.hasSpaceFor(itemId, 1));
+        if (waitingForSpawnChunk) {
+          const spawnChunk = world.getChunk(
+            Math.floor(player.x / CHUNK_X),
+            Math.floor(player.z / CHUNK_Z),
+          );
+          if (spawnChunk) {
+            waitingForSpawnChunk = false;
+            player.resolveSpawn(world);
+          }
+        }
+
+        if (!waitingForSpawnChunk) {
+          vitals.setArmor(inventory.getArmorPoints());
+
+          const beforeX = player.x;
+          const beforeZ = player.z;
+          player.update(dt, controls.input, world, vitals.food > 6);
+
+          const moved = Math.hypot(player.x - beforeX, player.z - beforeZ);
+          if (!player.fly && moved > 0) {
+            const sprinting = controls.input.sprint && vitals.food > 6;
+            vitals.addExhaustion(moved * (sprinting ? 0.1 : 0.005));
+          }
+
+          const fallDamage = fallDamageFor(player.consumeFallDistance());
+          if (fallDamage > 0) vitals.damage(fallDamage, 'fall');
+
+          vitals.update(dt, !player.fly && player.isHeadInWater(world));
+          survivalHud.update(vitals);
+
+          drops.update(dt, world, player, (itemId, count) => {
+            const remaining = inventory.add(itemId, count);
+            if (remaining !== count) afterInventoryChange();
+            return remaining;
+          }, (itemId) => inventory.hasSpaceFor(itemId, 1));
+        } else {
+          survivalHud.update(vitals);
+        }
       }
       if (!paused) dayNight.update(dt);
     }
@@ -574,7 +713,7 @@ async function boot(): Promise<void> {
       lookDirection.z,
       MAX_RAY_DISTANCE,
     );
-    selection.set(ready && !paused && !inventoryOpen ? currentHit : null);
+    selection.set(ready && !paused && !inventoryOpen && !dead ? currentHit : null);
 
     renderer.render(scene, camera);
 
@@ -597,7 +736,11 @@ async function boot(): Promise<void> {
           `方块 ${Math.floor(player.x)} ${Math.floor(player.y)} ${Math.floor(player.z)} · ` +
           `区块 ${worldStats.centerCx} ${worldStats.centerCz}\n` +
           `朝向 ${facing.name} ${facing.degrees.toFixed(0)}° · ${mode} · ` +
-          `着地 ${player.grounded ? '是' : '否'} · 水中 ${player.inWater ? '是' : '否'}\n` +
+          `着地 ${player.grounded ? '是' : '否'} · 水中 ${player.inWater ? '是' : '否'} · ` +
+          `死亡 ${dead ? '是' : '否'}\n` +
+          `生命 ${vitals.health.toFixed(1)}/${MAX_HEALTH} · 护甲 ${vitals.armor} · ` +
+          `饥饿 ${vitals.food.toFixed(0)}/${MAX_FOOD} · 饱和 ${vitals.saturation.toFixed(1)} · ` +
+          `空气 ${vitals.air.toFixed(1)}s\n` +
           `指向 ${target}\n` +
           `时间 ${dayNight.getClock()} (${dayNight.time.toFixed(2)}) · 种子 ${world.seed}\n` +
           `已加载 ${worldStats.loadedChunks} 区块 · 网格 ${meshCounts.opaque}+${meshCounts.transparent} · ` +

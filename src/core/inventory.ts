@@ -1,5 +1,5 @@
 import { Block } from './blocks';
-import { getItemDef } from './items';
+import { ARMOR_SLOTS, getItemDef, Item } from './items';
 
 export interface ItemStack {
   itemId: number;
@@ -12,6 +12,8 @@ export interface SerializedInventory {
   selected: number;
   main: Array<ItemStack | null>;
   hotbar: Array<ItemStack | null>;
+  /** 头盔、胸甲、护腿、靴子；旧存档缺省为空。 */
+  armor: Array<ItemStack | null>;
 }
 
 export const MAIN_SIZE = 27;
@@ -48,10 +50,18 @@ export function sanitizeSerializedInventory(value: unknown): SerializedInventory
       ? (value as Record<string, unknown>)
       : {};
   const selected = Number.isInteger(record.selected) ? (record.selected as number) : 0;
+  const armor = sanitizeSlots(record.armor, ARMOR_SLOTS.length);
+  for (let index = 0; index < armor.length; index += 1) {
+    const stack = armor[index];
+    const def = stack ? getItemDef(stack.itemId) : undefined;
+    if (stack && def?.armorSlot !== ARMOR_SLOTS[index]) armor[index] = null;
+  }
+
   return {
     selected: selected >= 0 && selected < HOTBAR_SIZE ? selected : 0,
     main: sanitizeSlots(record.main, MAIN_SIZE),
     hotbar: sanitizeSlots(record.hotbar, HOTBAR_SIZE),
+    armor,
   };
 }
 
@@ -62,9 +72,12 @@ export class Inventory {
   readonly hotbar: Array<ItemStack | null> = new Array<ItemStack | null>(
     HOTBAR_SIZE,
   ).fill(null);
+  readonly armor: Array<ItemStack | null> = new Array<ItemStack | null>(
+    ARMOR_SLOTS.length,
+  ).fill(null);
   selected = 0;
 
-  /** 起步背包：快捷栏 9 种方块各 64，主背包额外 8 种建筑方块各 64。 */
+  /** 起步背包：快捷栏 9 种方块各 64，主背包额外 8 种建筑方块与苹果。 */
   static createStarter(selected = 0): Inventory {
     const inventory = new Inventory();
 
@@ -85,6 +98,7 @@ export class Inventory {
     extras.forEach((itemId, index) => {
       inventory.main[index] = { itemId, count: 64 };
     });
+    inventory.main[extras.length] = { itemId: Item.APPLE, count: 8 };
 
     const clamped = Math.trunc(selected);
     inventory.selected =
@@ -96,6 +110,39 @@ export class Inventory {
 
   getSelectedStack(): ItemStack | null {
     return this.hotbar[this.selected] ?? null;
+  }
+
+  getArmorSlot(index: number): ItemStack | null {
+    return this.armor[index] ?? null;
+  }
+
+  /** 只允许对应部位且堆叠为 1 的护甲放入。 */
+  setArmorSlot(index: number, stack: ItemStack | null): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.armor.length) {
+      return false;
+    }
+    if (stack === null) {
+      this.armor[index] = null;
+      return true;
+    }
+
+    const clean = sanitizeStack(stack);
+    if (!clean) return false;
+    const def = getItemDef(clean.itemId);
+    if (def?.armorSlot !== ARMOR_SLOTS[index]) return false;
+    this.armor[index] = clean;
+    return true;
+  }
+
+  /** 已装备护甲提供的总护甲点数。 */
+  getArmorPoints(): number {
+    let points = 0;
+    for (let index = 0; index < this.armor.length; index += 1) {
+      const stack = this.armor[index];
+      const def = stack ? getItemDef(stack.itemId) : undefined;
+      if (def?.armorSlot === ARMOR_SLOTS[index]) points += def.armorPoints ?? 0;
+    }
+    return points;
   }
 
   getSlot(area: SlotArea, index: number): ItemStack | null {
@@ -267,6 +314,7 @@ export class Inventory {
       selected: this.selected,
       main: clone(this.main),
       hotbar: clone(this.hotbar),
+      armor: clone(this.armor),
     };
   }
 
@@ -277,6 +325,7 @@ export class Inventory {
     const data = sanitizeSerializedInventory(value);
     this.main.splice(0, MAIN_SIZE, ...data.main);
     this.hotbar.splice(0, HOTBAR_SIZE, ...data.hotbar);
+    this.armor.splice(0, ARMOR_SLOTS.length, ...data.armor);
     this.selected = data.selected;
     return true;
   }

@@ -4,6 +4,8 @@ import { sanitizeDrops } from './drops';
 import type { SerializedDrop } from './drops';
 import { Inventory, sanitizeSerializedInventory } from './inventory';
 import type { SerializedInventory } from './inventory';
+import { sanitizeVitals } from './vitals';
+import type { SerializedVitals } from './vitals';
 
 export interface SavedPlayer {
   x: number;
@@ -26,6 +28,8 @@ export interface SaveV2 {
   drops: SerializedDrop[];
   /** 储物箱内容，键为 `x,y,z`；旧 v2 缺省为空。 */
   chests: SerializedChests;
+  /** 生命/饥饿/氧气等生存数值；旧 v2 缺省为满状态。 */
+  vitals?: SerializedVitals;
   edits: Record<string, Array<[number, number]>>;
 }
 
@@ -133,6 +137,7 @@ function normalizeV2(value: SaveV2): SaveV2 {
     inventory: sanitizeSerializedInventory(value.inventory),
     drops: sanitizeDrops(value.drops),
     chests: sanitizeChests(value.chests),
+    vitals: sanitizeVitals(value.vitals),
     edits: value.edits,
   };
 }

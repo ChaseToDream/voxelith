@@ -27,6 +27,16 @@
 | `glass.png` | 玻璃（M2A） |
 | `water.png` | 水面（M2A，图集内以 72% alpha 绘制） |
 
+## 项目内生成的图标
+
+以下图标由项目自身的像素绘制脚本生成，不属于 Kenney Voxel Pack，用于生存模式物品：
+
+| 文件 | 用途 |
+| --- | --- |
+| `apple.png` | 苹果（食物） |
+| `wood_helmet.png` / `wood_chestplate.png` / `wood_leggings.png` / `wood_boots.png` | 木制护甲 |
+| `stone_helmet.png` / `stone_chestplate.png` / `stone_leggings.png` / `stone_boots.png` | 石制护甲 |
+
 ## three.js
 
 - 版本：0.187.0

@@ -45,6 +45,10 @@ export class Player {
   private readonly spawnX: number;
   private readonly spawnY: number;
   private readonly spawnZ: number;
+  /** 当前腾空阶段的最高点，用于计算摔落距离。 */
+  private fallPeakY: number | null = null;
+  /** 落地时记录、由主循环消费的摔落距离。 */
+  private pendingFallDistance = 0;
 
   constructor(x: number, y: number, z: number) {
     this.x = x;
@@ -73,6 +77,14 @@ export class Player {
     this.vy = 0;
     this.vz = 0;
     this.grounded = false;
+    this.fallPeakY = null;
+    this.pendingFallDistance = 0;
+  }
+
+  /** 返回出生点并清空移动状态；区块未加载时由调用方稍后再次 resolveSpawn。 */
+  respawn(world: World): void {
+    this.teleport(this.spawnX, this.spawnY, this.spawnZ);
+    this.resolveSpawn(world);
   }
 
   /** 区块就绪后把玩家推出固体方块（例如出生在树里）。 */
@@ -82,6 +94,22 @@ export class Player {
     }
     this.vy = 0;
     this.grounded = false;
+    this.fallPeakY = null;
+    this.pendingFallDistance = 0;
+  }
+
+  /** 取出上次落地产生的摔落距离，并清空记录。 */
+  consumeFallDistance(): number {
+    const distance = this.pendingFallDistance;
+    this.pendingFallDistance = 0;
+    return distance;
+  }
+
+  /** 头部（眼睛所在方块）是否浸入液体。 */
+  isHeadInWater(world: World): boolean {
+    return isLiquid(
+      world.getBlock(Math.floor(this.x), Math.floor(this.eyeY), Math.floor(this.z)),
+    );
   }
 
   intersectsBlock(blockX: number, blockY: number, blockZ: number): boolean {
@@ -95,11 +123,12 @@ export class Player {
     );
   }
 
-  update(dt: number, input: InputState, world: World): void {
+  update(dt: number, input: InputState, world: World, allowSprint = true): void {
     const step = Math.min(dt, MAX_DELTA);
     if (step <= 0) return;
 
     this.inWater = !this.fly && this.isInWater(world);
+    const sprint = input.sprint && allowSprint;
 
     const forward = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
     const strafe = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -114,8 +143,8 @@ export class Player {
 
     let speed = WALK_SPEED;
     if (this.fly) speed = FLY_SPEED;
-    else if (this.inWater) speed = input.sprint ? SWIM_SPRINT_SPEED : SWIM_SPEED;
-    else if (input.sprint) speed = SPRINT_SPEED;
+    else if (this.inWater) speed = sprint ? SWIM_SPRINT_SPEED : SWIM_SPEED;
+    else if (sprint) speed = SPRINT_SPEED;
 
     this.vx = wishX * speed;
     this.vz = wishZ * speed;
@@ -149,6 +178,8 @@ export class Player {
       if (this.grounded && this.vy < 0) this.vy = 0;
     }
 
+    this.updateFallTracking();
+
     if (this.y < -16) {
       this.x = this.spawnX;
       this.y = this.spawnY;
@@ -156,7 +187,29 @@ export class Player {
       this.vx = 0;
       this.vy = 0;
       this.vz = 0;
+      this.fallPeakY = null;
+      this.pendingFallDistance = 0;
     }
+  }
+
+  private updateFallTracking(): void {
+    if (this.fly || this.inWater) {
+      this.fallPeakY = null;
+      return;
+    }
+
+    if (this.grounded) {
+      if (this.fallPeakY !== null) {
+        this.pendingFallDistance = Math.max(
+          this.pendingFallDistance,
+          this.fallPeakY - this.y,
+        );
+        this.fallPeakY = null;
+      }
+      return;
+    }
+
+    this.fallPeakY = this.fallPeakY === null ? this.y : Math.max(this.fallPeakY, this.y);
   }
 
   private isInWater(world: World): boolean {
