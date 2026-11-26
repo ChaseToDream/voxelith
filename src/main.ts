@@ -1,6 +1,7 @@
 import './styles.css';
 import * as THREE from 'three';
 import { DEFAULT_WORLD_TIME, MAX_DELTA, MAX_RAY_DISTANCE, WATER_LEVEL } from './core/constants';
+import { DropSystem } from './core/drops';
 import { Inventory } from './core/inventory';
 import { MeshScheduler } from './core/meshScheduler';
 import { createSeed, terrainHeight } from './core/noise';
@@ -15,6 +16,7 @@ import { breakBlock, placeBlock } from './player/interaction';
 import { Player } from './player/player';
 import { buildAtlas } from './render/atlas';
 import { ChunkRenderer } from './render/chunkRenderer';
+import { DropRenderer } from './render/dropRenderer';
 import { createWorldScene } from './render/scene';
 import { SelectionBox } from './render/selection';
 import { DebugPanel } from './ui/debug';
@@ -32,6 +34,9 @@ interface VoxelithDevApi {
   flushSave: () => void;
   getInventory: () => unknown;
   giveItem: (itemId: number, count: number) => number;
+  getDrops: () => unknown;
+  spawnDrop: (itemId: number, count: number, x: number, y: number, z: number) => number | null;
+  clearDrops: () => void;
 }
 
 declare global {
@@ -64,6 +69,8 @@ async function boot(): Promise<void> {
   const atlas = await buildAtlas(renderer.capabilities.getMaxAnisotropy());
   const chunkRenderer = new ChunkRenderer(scene, atlas.texture);
   const selection = new SelectionBox(scene);
+  const drops = new DropSystem();
+  const dropRenderer = new DropRenderer(scene, atlas);
 
   const pool = new WorkerPool();
   let scheduler!: MeshScheduler;
@@ -313,7 +320,14 @@ async function boot(): Promise<void> {
     if (!ready || paused || inventoryOpen || !controls.isStarted) return;
 
     if (event.button === 0) {
-      breakBlock(world, currentHit);
+      if (currentHit && breakBlock(world, currentHit)) {
+        drops.spawnFromBlock(
+          currentHit.blockId,
+          currentHit.x,
+          currentHit.y,
+          currentHit.z,
+        );
+      }
       event.preventDefault();
     } else if (event.button === 2) {
       const stack = inventory.getSelectedStack();
@@ -408,6 +422,18 @@ async function boot(): Promise<void> {
         afterInventoryChange();
         return remaining;
       },
+      getDrops: () =>
+        drops.drops.map((drop) => ({
+          id: drop.id,
+          itemId: drop.itemId,
+          count: drop.count,
+          x: drop.x,
+          y: drop.y,
+          z: drop.z,
+        })),
+      spawnDrop: (itemId: number, count: number, x: number, y: number, z: number) =>
+        drops.spawn(itemId, count, x, y, z)?.id ?? null,
+      clearDrops: () => drops.clear(),
     };
   }
 
@@ -448,9 +474,18 @@ async function boot(): Promise<void> {
 
     if (!ready) updateLoading();
     else {
-      if (!paused && !inventoryOpen) player.update(dt, controls.input, world);
+      if (!paused && !inventoryOpen) {
+        player.update(dt, controls.input, world);
+        drops.update(dt, world, player, (itemId, count) => {
+          const remaining = inventory.add(itemId, count);
+          if (remaining !== count) afterInventoryChange();
+          return remaining;
+        });
+      }
       if (!paused) dayNight.update(dt);
     }
+
+    dropRenderer.sync(drops.drops);
 
     camera.position.set(player.x, player.eyeY, player.z);
     camera.rotation.set(player.pitch, player.yaw, 0);
@@ -483,6 +518,7 @@ async function boot(): Promise<void> {
           `fly ${player.fly ? 1 : 0}  ground ${player.grounded ? 1 : 0}  ` +
           `water ${player.inWater ? 1 : 0}\n` +
           `chunks ${worldStats.loadedChunks}  meshes ${meshCounts.opaque}+${meshCounts.transparent}  ` +
+          `drops ${drops.drops.length}  ` +
           `dirty ${meshStats.dirty}  mesh+ ${meshStats.inFlight}\n` +
           `seed ${world.seed}  time ${dayNight.getClock()} (${dayNight.time.toFixed(2)})  ` +
           `slot ${inventory.selected + 1} ${hotbar.selectedName} ` +
