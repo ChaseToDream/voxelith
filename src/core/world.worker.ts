@@ -15,6 +15,7 @@ function toBuffers(mesh: MeshData): MeshBuffers {
     positions: mesh.positions.buffer as ArrayBuffer,
     normals: mesh.normals.buffer as ArrayBuffer,
     uvs: mesh.uvs.buffer as ArrayBuffer,
+    colors: mesh.colors.buffer as ArrayBuffer,
     indices: mesh.indices.buffer as ArrayBuffer,
   };
 }
@@ -53,10 +54,12 @@ scope.onmessage = (event: MessageEvent<WorkerRequest>): void => {
     opaque.positions,
     opaque.normals,
     opaque.uvs,
+    opaque.colors,
     opaque.indices,
     transparent.positions,
     transparent.normals,
     transparent.uvs,
+    transparent.colors,
     transparent.indices,
   ]);
 };

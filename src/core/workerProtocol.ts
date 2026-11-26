@@ -29,6 +29,7 @@ export interface MeshBuffers {
   positions: ArrayBuffer;
   normals: ArrayBuffer;
   uvs: ArrayBuffer;
+  colors: ArrayBuffer;
   indices: ArrayBuffer;
 }
 

@@ -2,7 +2,7 @@ import { atlasTileRect } from './atlasLayout';
 import { BLOCKS } from './blocks';
 import type { BlockDef } from './blocks';
 import { CHUNK_X, CHUNK_Y, CHUNK_Z } from './constants';
-import { paddedIndex } from './paddedVolume';
+import { PAD_MARGIN, PAD_X, PAD_Z, paddedIndex } from './paddedVolume';
 import { TILE_INDEX } from './tiles';
 import type { TileName } from './tiles';
 
@@ -10,6 +10,7 @@ export interface MeshData {
   positions: Float32Array;
   normals: Float32Array;
   uvs: Float32Array;
+  colors: Float32Array;
   indices: Uint32Array;
 }
 
@@ -144,9 +145,14 @@ const FACES: readonly FaceDef[] = [
 ];
 
 const DEFS: Array<BlockDef | null> = new Array(256).fill(null);
+const OPAQUE = new Uint8Array(256);
 for (const [id, def] of BLOCKS) {
   DEFS[id] = def;
+  OPAQUE[id] = def.opaque ? 1 : 0;
 }
+
+/** AO 等级 0..3 对应的线性亮度。 */
+const AO_BRIGHTNESS = [0.55, 0.7, 0.85, 1] as const;
 
 function tileFor(def: BlockDef, face: FaceDef): TileName {
   if (face.tile === 'top') return def.top;
@@ -154,15 +160,68 @@ function tileFor(def: BlockDef, face: FaceDef): TileName {
   return def.side;
 }
 
+function sampleOpaque(volume: Uint8Array, x: number, y: number, z: number): boolean {
+  // 世界底部视为实心，避免侧壁最下沿出现异常亮角。
+  if (y < 0) return true;
+  if (y >= CHUNK_Y) return false;
+  if (x < 0 || x >= PAD_X || z < 0 || z >= PAD_Z) return true;
+  return OPAQUE[volume[paddedIndex(x, y, z)]] === 1;
+}
+
+/**
+ * 经典顶点 AO：采样面外侧一层的两侧与对角方块。
+ * 仅用于不透明几何。
+ */
+function vertexAo(
+  volume: Uint8Array,
+  px: number,
+  py: number,
+  pz: number,
+  face: FaceDef,
+  corner: readonly [number, number, number],
+): number {
+  const layerX = px + face.nx;
+  const layerY = py + face.ny;
+  const layerZ = pz + face.nz;
+
+  let side1: boolean;
+  let side2: boolean;
+  let diagonal: boolean;
+
+  if (face.nx !== 0) {
+    const dy = corner[1] === 0 ? -1 : 1;
+    const dz = corner[2] === 0 ? -1 : 1;
+    side1 = sampleOpaque(volume, layerX, py + dy, pz);
+    side2 = sampleOpaque(volume, layerX, py, pz + dz);
+    diagonal = sampleOpaque(volume, layerX, py + dy, pz + dz);
+  } else if (face.ny !== 0) {
+    const dx = corner[0] === 0 ? -1 : 1;
+    const dz = corner[2] === 0 ? -1 : 1;
+    side1 = sampleOpaque(volume, px + dx, layerY, pz);
+    side2 = sampleOpaque(volume, px, layerY, pz + dz);
+    diagonal = sampleOpaque(volume, px + dx, layerY, pz + dz);
+  } else {
+    const dx = corner[0] === 0 ? -1 : 1;
+    const dy = corner[1] === 0 ? -1 : 1;
+    side1 = sampleOpaque(volume, px + dx, py, layerZ);
+    side2 = sampleOpaque(volume, px, py + dy, layerZ);
+    diagonal = sampleOpaque(volume, px + dx, py + dy, layerZ);
+  }
+
+  const level = side1 && side2 ? 0 : 3 - (Number(side1) + Number(side2) + Number(diagonal));
+  return AO_BRIGHTNESS[level];
+}
+
 interface MeshArrays {
   positions: number[];
   normals: number[];
   uvs: number[];
+  colors: number[];
   indices: number[];
 }
 
 function createMeshArrays(): MeshArrays {
-  return { positions: [], normals: [], uvs: [], indices: [] };
+  return { positions: [], normals: [], uvs: [], colors: [], indices: [] };
 }
 
 function finalizeMesh(arrays: MeshArrays): MeshData {
@@ -170,6 +229,7 @@ function finalizeMesh(arrays: MeshArrays): MeshData {
     positions: new Float32Array(arrays.positions),
     normals: new Float32Array(arrays.normals),
     uvs: new Float32Array(arrays.uvs),
+    colors: new Float32Array(arrays.colors),
     indices: new Uint32Array(arrays.indices),
   };
 }
@@ -182,7 +242,9 @@ export function buildChunkMesh(volume: Uint8Array): ChunkMeshData {
   for (let y = 0; y < CHUNK_Y; y += 1) {
     for (let z = 0; z < CHUNK_Z; z += 1) {
       for (let x = 0; x < CHUNK_X; x += 1) {
-        const voxel = volume[paddedIndex(x + 1, y, z + 1)];
+        const px = x + PAD_MARGIN;
+        const pz = z + PAD_MARGIN;
+        const voxel = volume[paddedIndex(px, y, pz)];
         if (voxel === 0) continue;
 
         const def = DEFS[voxel];
@@ -197,13 +259,12 @@ export function buildChunkMesh(volume: Uint8Array): ChunkMeshData {
           if (face.ny === 1 && y === CHUNK_Y - 1) {
             neighbor = 0;
           } else {
-            neighbor = volume[paddedIndex(x + 1 + face.nx, y + face.ny, z + 1 + face.nz)];
+            neighbor = volume[paddedIndex(px + face.nx, y + face.ny, pz + face.nz)];
           }
 
           if (neighbor !== 0) {
-            const neighborDef = DEFS[neighbor];
             // 被不透明方块挡住的面永远不输出。
-            if (neighborDef?.opaque) continue;
+            if (OPAQUE[neighbor] === 1) continue;
             // 同种透明方块之间的内部面剔除；不同透明方块之间保留。
             if (!def.opaque && neighbor === voxel) continue;
           }
@@ -214,6 +275,7 @@ export function buildChunkMesh(volume: Uint8Array): ChunkMeshData {
           for (let i = 0; i < 4; i += 1) {
             const corner = face.corners[i];
             const uv = face.uvs[i];
+            const brightness = def.opaque ? vertexAo(volume, px, y, pz, face, corner) : 1;
 
             target.positions.push(x + corner[0], y + corner[1], z + corner[2]);
             target.normals.push(face.nx, face.ny, face.nz);
@@ -221,6 +283,7 @@ export function buildChunkMesh(volume: Uint8Array): ChunkMeshData {
               rect.u0 + uv[0] * (rect.u1 - rect.u0),
               rect.v0 + uv[1] * (rect.v1 - rect.v0),
             );
+            target.colors.push(brightness, brightness, brightness);
           }
 
           target.indices.push(

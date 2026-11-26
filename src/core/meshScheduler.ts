@@ -25,6 +25,7 @@ function toMeshData(buffers: MeshBuffers): MeshData {
     positions: new Float32Array(buffers.positions),
     normals: new Float32Array(buffers.normals),
     uvs: new Float32Array(buffers.uvs),
+    colors: new Float32Array(buffers.colors),
     indices: new Uint32Array(buffers.indices),
   };
 }
@@ -56,6 +57,11 @@ export class MeshScheduler {
     this.markDirty(cx + 1, cz);
     this.markDirty(cx, cz - 1);
     this.markDirty(cx, cz + 1);
+    // AO 会读取对角区块的角块，边界编辑需要同时刷新 4 个对角区块。
+    this.markDirty(cx - 1, cz - 1);
+    this.markDirty(cx + 1, cz - 1);
+    this.markDirty(cx - 1, cz + 1);
+    this.markDirty(cx + 1, cz + 1);
   }
 
   markDirty(cx: number, cz: number): void {
@@ -155,6 +161,10 @@ export class MeshScheduler {
         east: this.world.getChunk(cx + 1, cz),
         north: this.world.getChunk(cx, cz - 1),
         south: this.world.getChunk(cx, cz + 1),
+        northWest: this.world.getChunk(cx - 1, cz - 1),
+        northEast: this.world.getChunk(cx + 1, cz - 1),
+        southWest: this.world.getChunk(cx - 1, cz + 1),
+        southEast: this.world.getChunk(cx + 1, cz + 1),
       });
       const buffer = volume.buffer as ArrayBuffer;
 
@@ -225,7 +235,11 @@ export class MeshScheduler {
       this.world.getChunk(cx - 1, cz) !== undefined &&
       this.world.getChunk(cx + 1, cz) !== undefined &&
       this.world.getChunk(cx, cz - 1) !== undefined &&
-      this.world.getChunk(cx, cz + 1) !== undefined
+      this.world.getChunk(cx, cz + 1) !== undefined &&
+      this.world.getChunk(cx - 1, cz - 1) !== undefined &&
+      this.world.getChunk(cx + 1, cz - 1) !== undefined &&
+      this.world.getChunk(cx - 1, cz + 1) !== undefined &&
+      this.world.getChunk(cx + 1, cz + 1) !== undefined
     );
   }
 

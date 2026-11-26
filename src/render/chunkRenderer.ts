@@ -23,7 +23,7 @@ export class ChunkRenderer {
     private readonly scene: THREE.Scene,
     texture: THREE.Texture,
   ) {
-    this.opaqueMaterial = new THREE.MeshLambertMaterial({ map: texture });
+    this.opaqueMaterial = new THREE.MeshLambertMaterial({ map: texture, vertexColors: true });
     this.transparentMaterial = new THREE.MeshLambertMaterial({
       map: texture,
       transparent: true,
@@ -66,6 +66,9 @@ export class ChunkRenderer {
     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
+    if (kind === 'opaque') {
+      geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+    }
     geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
     geometry.computeBoundingSphere();
 
