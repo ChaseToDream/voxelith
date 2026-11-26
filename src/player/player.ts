@@ -1,14 +1,19 @@
-import { isSolid } from '../core/blocks';
+import { isLiquid, isSolid } from '../core/blocks';
 import {
   FLY_SPEED,
   GRAVITY,
   JUMP_SPEED,
   MAX_DELTA,
+  MAX_SINK_SPEED,
   PLAYER_EYE_HEIGHT,
   PLAYER_HEIGHT,
   PLAYER_WIDTH,
   SPRINT_SPEED,
+  SWIM_SPEED,
+  SWIM_SPRINT_SPEED,
+  SWIM_UP_SPEED,
   WALK_SPEED,
+  WATER_GRAVITY,
 } from '../core/constants';
 import type { World } from '../core/world';
 
@@ -32,6 +37,7 @@ export class Player {
   pitch = 0;
   fly = false;
   grounded = false;
+  inWater = false;
 
   private vx = 0;
   private vy = 0;
@@ -93,6 +99,8 @@ export class Player {
     const step = Math.min(dt, MAX_DELTA);
     if (step <= 0) return;
 
+    this.inWater = !this.fly && this.isInWater(world);
+
     const forward = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
     const strafe = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 
@@ -104,13 +112,24 @@ export class Player {
       wishZ /= wishLength;
     }
 
-    const speed = this.fly ? FLY_SPEED : input.sprint ? SPRINT_SPEED : WALK_SPEED;
+    let speed = WALK_SPEED;
+    if (this.fly) speed = FLY_SPEED;
+    else if (this.inWater) speed = input.sprint ? SWIM_SPRINT_SPEED : SWIM_SPEED;
+    else if (input.sprint) speed = SPRINT_SPEED;
+
     this.vx = wishX * speed;
     this.vz = wishZ * speed;
 
     if (this.fly) {
       const vertical = (input.jump ? 1 : 0) - (input.sprint ? 1 : 0);
       this.vy = vertical * FLY_SPEED;
+    } else if (this.inWater) {
+      if (input.jump) {
+        this.vy = SWIM_UP_SPEED;
+      } else {
+        this.vy -= WATER_GRAVITY * step;
+        if (this.vy < -MAX_SINK_SPEED) this.vy = -MAX_SINK_SPEED;
+      }
     } else {
       this.vy -= GRAVITY * step;
       if (input.jump && this.grounded) {
@@ -138,6 +157,18 @@ export class Player {
       this.vy = 0;
       this.vz = 0;
     }
+  }
+
+  private isInWater(world: World): boolean {
+    const blockX = Math.floor(this.x);
+    const blockZ = Math.floor(this.z);
+    const feetY = Math.floor(this.y + 0.1);
+    const torsoY = Math.floor(this.y + 1);
+
+    return (
+      isLiquid(world.getBlock(blockX, feetY, blockZ)) ||
+      isLiquid(world.getBlock(blockX, torsoY, blockZ))
+    );
   }
 
   private moveAxis(world: World, axis: 'x' | 'y' | 'z', delta: number): void {

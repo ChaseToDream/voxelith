@@ -1,4 +1,4 @@
-import { Block, isBreakable } from '../core/blocks';
+import { Block, isBreakable, isLiquid } from '../core/blocks';
 import { CHUNK_Y } from '../core/constants';
 import type { RaycastHit } from '../core/raycast';
 import type { World } from '../core/world';
@@ -27,7 +27,8 @@ export function placeBlock(
   const z = hit.z + hit.nz;
 
   if (y < 0 || y >= CHUNK_Y) return false;
-  if (world.getBlock(x, y, z) !== Block.AIR) return false;
+  const target = world.getBlock(x, y, z);
+  if (target !== Block.AIR && !isLiquid(target)) return false;
   if (player.intersectsBlock(x, y, z)) return false;
 
   return world.setBlock(x, y, z, blockId);

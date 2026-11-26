@@ -24,6 +24,8 @@
 | `wood.png` | 木板 |
 | `brick_red.png` | 红砖 |
 | `greystone.png` | 圆石 / 基岩 |
+| `glass.png` | 玻璃（M2A） |
+| `water.png` | 水面（M2A，图集内以 72% alpha 绘制） |
 
 ## three.js
 

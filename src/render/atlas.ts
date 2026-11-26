@@ -19,6 +19,11 @@ export interface Atlas {
   uv(name: TileName): TileRect;
 }
 
+/** 水贴图本身不透明，在图集阶段烘焙成半透明，避免额外材质透明度影响玻璃。 */
+const TILE_ALPHA: Partial<Record<TileName, number>> = {
+  water: 0.72,
+};
+
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
@@ -58,6 +63,9 @@ export async function buildAtlas(maxAnisotropy = 1): Promise<Atlas> {
     const row = Math.floor(index / ATLAS_GRID);
     const x = column * ATLAS_CELL + ATLAS_GUTTER;
     const y = row * ATLAS_CELL + ATLAS_GUTTER;
+    const name = TILE_NAMES[index];
+
+    context.globalAlpha = TILE_ALPHA[name] ?? 1;
 
     context.drawImage(image, 0, 0, ATLAS_TILE_SIZE, ATLAS_TILE_SIZE, x, y, ATLAS_TILE_SIZE, ATLAS_TILE_SIZE);
 
@@ -122,6 +130,7 @@ export async function buildAtlas(maxAnisotropy = 1): Promise<Atlas> {
     );
 
     rects.set(TILE_NAMES[index], atlasTileRect(index));
+    context.globalAlpha = 1;
   });
 
   const texture = new THREE.CanvasTexture(canvas);

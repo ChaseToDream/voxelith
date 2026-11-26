@@ -25,15 +25,20 @@ export interface GenResponse {
   data: ArrayBuffer;
 }
 
+export interface MeshBuffers {
+  positions: ArrayBuffer;
+  normals: ArrayBuffer;
+  uvs: ArrayBuffer;
+  indices: ArrayBuffer;
+}
+
 export interface MeshResponse {
   id: number;
   type: 'mesh';
   cx: number;
   cz: number;
-  positions: ArrayBuffer;
-  normals: ArrayBuffer;
-  uvs: ArrayBuffer;
-  indices: ArrayBuffer;
+  opaque: MeshBuffers;
+  transparent: MeshBuffers;
 }
 
 export type WorkerResponse = GenResponse | MeshResponse;

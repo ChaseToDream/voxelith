@@ -12,6 +12,8 @@ export const Block = {
   BRICK: 8,
   COBBLE: 9,
   BEDROCK: 10,
+  WATER: 11,
+  GLASS: 12,
 } as const;
 
 export type BlockId = number;
@@ -25,6 +27,7 @@ export interface BlockDef {
   solid: boolean;
   opaque: boolean;
   breakable: boolean;
+  liquid?: boolean;
 }
 
 const DEFS: readonly BlockDef[] = [
@@ -128,6 +131,27 @@ const DEFS: readonly BlockDef[] = [
     opaque: true,
     breakable: false,
   },
+  {
+    id: Block.WATER,
+    name: '水',
+    top: 'water',
+    bottom: 'water',
+    side: 'water',
+    solid: false,
+    opaque: false,
+    breakable: false,
+    liquid: true,
+  },
+  {
+    id: Block.GLASS,
+    name: '玻璃',
+    top: 'glass',
+    bottom: 'glass',
+    side: 'glass',
+    solid: true,
+    opaque: false,
+    breakable: true,
+  },
 ];
 
 export const BLOCKS: ReadonlyMap<BlockId, BlockDef> = new Map(DEFS.map((def) => [def.id, def]));
@@ -169,4 +193,8 @@ export function isOpaque(id: BlockId): boolean {
 
 export function isBreakable(id: BlockId): boolean {
   return getBlockDef(id).breakable;
+}
+
+export function isLiquid(id: BlockId): boolean {
+  return getBlockDef(id).liquid === true;
 }

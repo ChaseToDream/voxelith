@@ -1,6 +1,7 @@
 import { buildChunkMesh } from './mesher';
+import type { MeshData } from './mesher';
 import { generateChunkData } from './terrainGenerator';
-import type { WorkerRequest, WorkerResponse } from './workerProtocol';
+import type { MeshBuffers, WorkerRequest, WorkerResponse } from './workerProtocol';
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
@@ -8,6 +9,15 @@ interface WorkerScope {
 }
 
 const scope = self as unknown as WorkerScope;
+
+function toBuffers(mesh: MeshData): MeshBuffers {
+  return {
+    positions: mesh.positions.buffer as ArrayBuffer,
+    normals: mesh.normals.buffer as ArrayBuffer,
+    uvs: mesh.uvs.buffer as ArrayBuffer,
+    indices: mesh.indices.buffer as ArrayBuffer,
+  };
+}
 
 scope.onmessage = (event: MessageEvent<WorkerRequest>): void => {
   const request = event.data;
@@ -28,20 +38,25 @@ scope.onmessage = (event: MessageEvent<WorkerRequest>): void => {
 
   const volume = new Uint8Array(request.volume);
   const mesh = buildChunkMesh(volume);
-  const positions = mesh.positions.buffer as ArrayBuffer;
-  const normals = mesh.normals.buffer as ArrayBuffer;
-  const uvs = mesh.uvs.buffer as ArrayBuffer;
-  const indices = mesh.indices.buffer as ArrayBuffer;
+  const opaque = toBuffers(mesh.opaque);
+  const transparent = toBuffers(mesh.transparent);
 
   const response: WorkerResponse = {
     id: request.id,
     type: 'mesh',
     cx: request.cx,
     cz: request.cz,
-    positions,
-    normals,
-    uvs,
-    indices,
+    opaque,
+    transparent,
   };
-  scope.postMessage(response, [positions, normals, uvs, indices]);
+  scope.postMessage(response, [
+    opaque.positions,
+    opaque.normals,
+    opaque.uvs,
+    opaque.indices,
+    transparent.positions,
+    transparent.normals,
+    transparent.uvs,
+    transparent.indices,
+  ]);
 };

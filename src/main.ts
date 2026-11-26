@@ -1,7 +1,7 @@
 import './styles.css';
 import * as THREE from 'three';
 import { HOTBAR_BLOCKS } from './core/blocks';
-import { MAX_DELTA, MAX_RAY_DISTANCE } from './core/constants';
+import { MAX_DELTA, MAX_RAY_DISTANCE, WATER_LEVEL } from './core/constants';
 import { MeshScheduler } from './core/meshScheduler';
 import { createSeed, terrainHeight } from './core/noise';
 import { raycastVoxels } from './core/raycast';
@@ -22,6 +22,8 @@ import { Hotbar } from './ui/hotbar';
 interface VoxelithDevApi {
   getStats: () => unknown;
   getPlayer: () => unknown;
+  getBlock: (x: number, y: number, z: number) => number;
+  setBlock: (x: number, y: number, z: number, id: number) => boolean;
   teleport: (x: number, y: number, z: number) => void;
   flushSave: () => void;
 }
@@ -116,7 +118,8 @@ async function boot(): Promise<void> {
   const spawnX = saved?.player.x ?? 8.5;
   const spawnZ = saved?.player.z ?? 8.5;
   const groundY = terrainHeight(Math.floor(spawnX), Math.floor(spawnZ), world.seed);
-  const player = new Player(spawnX, saved?.player.y ?? groundY + 3, spawnZ);
+  const defaultSpawnY = Math.max(groundY + 3, WATER_LEVEL + 2);
+  const player = new Player(spawnX, saved?.player.y ?? defaultSpawnY, spawnZ);
 
   if (saved) {
     player.yaw = saved.player.yaw;
@@ -288,12 +291,14 @@ async function boot(): Promise<void> {
           pitch: player.pitch,
           fly: player.fly,
           grounded: player.grounded,
+          inWater: player.inWater,
         },
         world: world.getStats(),
         mesh: scheduler.getStats(),
         render: {
           calls: renderer.info.render.calls,
           triangles: renderer.info.render.triangles,
+          meshes: chunkRenderer.getMeshCounts(),
         },
         hotbar: {
           index: hotbar.selectedIndex,
@@ -309,7 +314,11 @@ async function boot(): Promise<void> {
         pitch: player.pitch,
         fly: player.fly,
         grounded: player.grounded,
+        inWater: player.inWater,
       }),
+      getBlock: (x: number, y: number, z: number) => world.getBlock(x, y, z),
+      setBlock: (x: number, y: number, z: number, id: number) =>
+        world.setBlock(x, y, z, id),
       teleport: (x: number, y: number, z: number) => {
         player.teleport(x, y, z);
         player.resolveSpawn(world);
@@ -378,13 +387,15 @@ async function boot(): Promise<void> {
       statsAt = time;
       const worldStats = world.getStats();
       const meshStats = scheduler.getStats();
+      const meshCounts = chunkRenderer.getMeshCounts();
       const info = renderer.info.render;
       debugPanel.setText(
         `FPS ${fps.toFixed(0)}  calls ${info.calls}  tris ${info.triangles}\n` +
           `pos ${player.x.toFixed(1)},${player.y.toFixed(1)},${player.z.toFixed(1)}  ` +
           `chunk ${worldStats.centerCx},${worldStats.centerCz}  ` +
-          `fly ${player.fly ? 1 : 0}  ground ${player.grounded ? 1 : 0}\n` +
-          `chunks ${worldStats.loadedChunks}  meshes ${chunkRenderer.getMeshCount()}  ` +
+          `fly ${player.fly ? 1 : 0}  ground ${player.grounded ? 1 : 0}  ` +
+          `water ${player.inWater ? 1 : 0}\n` +
+          `chunks ${worldStats.loadedChunks}  meshes ${meshCounts.opaque}+${meshCounts.transparent}  ` +
           `dirty ${meshStats.dirty}  mesh+ ${meshStats.inFlight}\n` +
           `seed ${world.seed}  slot ${hotbar.selectedIndex + 1} ${hotbar.selectedName}  ` +
           `edits ${worldStats.edits}`,

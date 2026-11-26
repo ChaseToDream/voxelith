@@ -14,6 +14,8 @@ export const TILE_NAMES = [
   'wood',
   'brick_red',
   'greystone',
+  'glass',
+  'water',
 ] as const;
 
 export type TileName = (typeof TILE_NAMES)[number];

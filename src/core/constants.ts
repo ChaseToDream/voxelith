@@ -10,6 +10,7 @@ export const NOISE_AMPLITUDE = 14;
 export const MIN_TERRAIN_HEIGHT = 12;
 export const MAX_TERRAIN_HEIGHT = 44;
 export const SAND_LEVEL = 20;
+export const WATER_LEVEL = 18;
 
 export const RENDER_DISTANCE = 6;
 export const GENERATE_DISTANCE = 7;
@@ -26,5 +27,11 @@ export const SPRINT_SPEED = 5.6;
 export const FLY_SPEED = 10;
 export const GRAVITY = 28;
 export const JUMP_SPEED = 8.4;
+
+export const SWIM_SPEED = 2.6;
+export const SWIM_SPRINT_SPEED = 3.4;
+export const SWIM_UP_SPEED = 4.2;
+export const WATER_GRAVITY = 6;
+export const MAX_SINK_SPEED = 3;
 
 export const MAX_DELTA = 0.05;

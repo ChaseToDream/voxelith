@@ -1,16 +1,16 @@
 import { chunkKey, parseChunkKey, worldToChunkCoord } from './chunk';
 import { RENDER_DISTANCE } from './constants';
 import { buildPaddedVolume } from './paddedVolume';
-import type { MeshData } from './mesher';
+import type { ChunkMeshData, MeshData } from './mesher';
 import type { WorkerPool } from './workerPool';
-import type { WorkerResponse } from './workerProtocol';
+import type { MeshBuffers, WorkerResponse } from './workerProtocol';
 import type { World } from './world';
 
 const MAX_MESH_IN_FLIGHT = 4;
 const MAX_MESH_FAILURES = 3;
 
 export interface MeshSchedulerCallbacks {
-  onMeshReady: (cx: number, cz: number, mesh: MeshData) => void;
+  onMeshReady: (cx: number, cz: number, mesh: ChunkMeshData) => void;
   onMeshRemoved: (cx: number, cz: number) => void;
 }
 
@@ -18,6 +18,15 @@ export interface MeshSchedulerStats {
   dirty: number;
   inFlight: number;
   meshed: number;
+}
+
+function toMeshData(buffers: MeshBuffers): MeshData {
+  return {
+    positions: new Float32Array(buffers.positions),
+    normals: new Float32Array(buffers.normals),
+    uvs: new Float32Array(buffers.uvs),
+    indices: new Uint32Array(buffers.indices),
+  };
 }
 
 /**
@@ -183,10 +192,8 @@ export class MeshScheduler {
     this.failures.delete(key);
     this.rendered.add(key);
     this.callbacks.onMeshReady(response.cx, response.cz, {
-      positions: new Float32Array(response.positions),
-      normals: new Float32Array(response.normals),
-      uvs: new Float32Array(response.uvs),
-      indices: new Uint32Array(response.indices),
+      opaque: toMeshData(response.opaque),
+      transparent: toMeshData(response.transparent),
     });
     this.pump();
   }

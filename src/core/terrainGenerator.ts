@@ -6,6 +6,7 @@ import {
   CHUNK_Y,
   CHUNK_Z,
   SAND_LEVEL,
+  WATER_LEVEL,
 } from './constants';
 import { hash2, terrainHeight } from './noise';
 
@@ -114,6 +115,12 @@ export function generateChunkData(cx: number, cz: number, seed: number): Uint8Ar
         else id = Block.STONE;
 
         data[blockIndex(localX, y, localZ)] = id;
+      }
+
+      if (height < WATER_LEVEL) {
+        for (let y = height + 1; y <= WATER_LEVEL; y += 1) {
+          data[blockIndex(localX, y, localZ)] = Block.WATER;
+        }
       }
     }
   }
