@@ -1,0 +1,396 @@
+import './styles.css';
+import * as THREE from 'three';
+import { HOTBAR_BLOCKS } from './core/blocks';
+import { MAX_DELTA, MAX_RAY_DISTANCE } from './core/constants';
+import { MeshScheduler } from './core/meshScheduler';
+import { createSeed, terrainHeight } from './core/noise';
+import { raycastVoxels } from './core/raycast';
+import type { RaycastHit } from './core/raycast';
+import { clearSave, loadSave, writeSave } from './core/save';
+import { WorkerPool } from './core/workerPool';
+import { World } from './core/world';
+import { PlayerControls } from './player/controls';
+import { breakBlock, placeBlock } from './player/interaction';
+import { Player } from './player/player';
+import { buildAtlas } from './render/atlas';
+import { ChunkRenderer } from './render/chunkRenderer';
+import { createWorldScene } from './render/scene';
+import { SelectionBox } from './render/selection';
+import { DebugPanel } from './ui/debug';
+import { Hotbar } from './ui/hotbar';
+
+interface VoxelithDevApi {
+  getStats: () => unknown;
+  getPlayer: () => unknown;
+  teleport: (x: number, y: number, z: number) => void;
+  flushSave: () => void;
+}
+
+declare global {
+  interface Window {
+    __voxelith?: VoxelithDevApi;
+  }
+}
+
+async function boot(): Promise<void> {
+  const canvas = document.querySelector<HTMLCanvasElement>('#gl');
+  if (!canvas) throw new Error('canvas #gl not found');
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const { scene, camera } = createWorldScene();
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  camera.rotation.order = 'YXZ';
+
+  const atlas = await buildAtlas(renderer.capabilities.getMaxAnisotropy());
+  const chunkRenderer = new ChunkRenderer(scene, atlas.texture);
+  const selection = new SelectionBox(scene);
+
+  const saved = loadSave();
+  const pool = new WorkerPool();
+  let scheduler!: MeshScheduler;
+
+  let saveTimer: number | null = null;
+  let suppressSave = false;
+
+  function flushSave(): void {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+
+    writeSave({
+      seed: world.seed,
+      player: {
+        x: player.x,
+        y: player.y,
+        z: player.z,
+        yaw: player.yaw,
+        pitch: player.pitch,
+        fly: player.fly,
+      },
+      hotbar: { index: hotbar.selectedIndex, slots: [...HOTBAR_BLOCKS] },
+      edits: world.exportEdits(),
+    });
+  }
+
+  function scheduleSave(): void {
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      saveTimer = null;
+      flushSave();
+    }, 5000);
+  }
+
+  const world = new World(
+    saved?.seed ?? createSeed(),
+    {
+      onChunkLoaded: (chunk) => scheduler.markChunkAndNeighbors(chunk.cx, chunk.cz),
+      onChunkUnloaded: (chunk) => {
+        scheduler.forget(chunk.cx, chunk.cz);
+        chunkRenderer.removeChunk(chunk.cx, chunk.cz);
+      },
+      onChunkEdited: (chunk) => {
+        scheduler.markChunkAndNeighbors(chunk.cx, chunk.cz);
+        scheduleSave();
+      },
+    },
+    pool,
+  );
+
+  if (saved) world.importEdits(saved.edits);
+
+  scheduler = new MeshScheduler(world, pool, {
+    onMeshReady: (cx, cz, mesh) => chunkRenderer.setChunk(cx, cz, mesh),
+    onMeshRemoved: (cx, cz) => chunkRenderer.removeChunk(cx, cz),
+  });
+
+  const spawnX = saved?.player.x ?? 8.5;
+  const spawnZ = saved?.player.z ?? 8.5;
+  const groundY = terrainHeight(Math.floor(spawnX), Math.floor(spawnZ), world.seed);
+  const player = new Player(spawnX, saved?.player.y ?? groundY + 3, spawnZ);
+
+  if (saved) {
+    player.yaw = saved.player.yaw;
+    player.pitch = saved.player.pitch;
+    player.fly = saved.player.fly;
+  } else {
+    player.pitch = -0.3;
+  }
+
+  scheduler.update(player.x, player.z);
+
+  const bootEl = document.querySelector<HTMLElement>('#boot');
+  const bootMsg = document.querySelector<HTMLElement>('#bootMsg');
+  const bootBar = document.querySelector<HTMLElement>('#bootBar');
+  const hudEl = document.querySelector<HTMLElement>('#hud');
+  const hintEl = document.querySelector<HTMLElement>('#hint');
+  if (!hudEl) throw new Error('#hud not found');
+
+  const hotbar = new Hotbar(hudEl, {
+    index: saved?.hotbar.index ?? 0,
+    onChange: scheduleSave,
+  });
+
+  const pauseEl = document.querySelector<HTMLElement>('#pause');
+  const pauseSeedEl = document.querySelector<HTMLElement>('#pauseSeed');
+  const resumeBtn = document.querySelector<HTMLButtonElement>('#pauseResume');
+  const resetBtn = document.querySelector<HTMLButtonElement>('#pauseReset');
+
+  let ready = false;
+  let paused = false;
+  let everLocked = false;
+  let resetArmed = false;
+  let resetTimer: number | null = null;
+  let currentHit: RaycastHit | null = null;
+
+  function setPaused(value: boolean): void {
+    paused = value;
+    pauseEl?.classList.toggle('hidden', !value);
+    if (value) {
+      if (pauseSeedEl) pauseSeedEl.textContent = `种子 ${world.seed}`;
+      flushSave();
+    }
+  }
+
+  const controls = new PlayerControls(canvas, player, {
+    onStart: () => hintEl?.classList.add('hidden'),
+    onLockChange: (locked) => {
+      if (locked) {
+        everLocked = true;
+        setPaused(false);
+        hintEl?.classList.add('hidden');
+        return;
+      }
+
+      if (!ready) return;
+      if (everLocked) {
+        setPaused(true);
+        return;
+      }
+
+      if (hintEl) {
+        hintEl.textContent = '点击画面继续 · WASD 移动 · 空格跳跃 · Shift 疾跑 · F 飞行 · Esc 暂停';
+        hintEl.classList.remove('hidden');
+      }
+    },
+  });
+
+  resumeBtn?.addEventListener('click', () => {
+    resumeGame();
+  });
+
+  function resumeGame(): void {
+    setPaused(false);
+    if (!canvas) return;
+    try {
+      const result = canvas.requestPointerLock() as unknown;
+      if (result instanceof Promise) result.catch(() => undefined);
+    } catch {
+      // 指针锁不可用时保持键盘可玩。
+    }
+  }
+
+  window.addEventListener('keydown', (event) => {
+    if (event.code !== 'Escape' || !ready || !controls.isStarted) return;
+
+    if (paused) {
+      resumeGame();
+      return;
+    }
+
+    everLocked = true;
+    setPaused(true);
+    if (document.pointerLockElement) document.exitPointerLock();
+  });
+
+  resetBtn?.addEventListener('click', () => {
+    if (!resetArmed) {
+      resetArmed = true;
+      resetBtn.textContent = '再次点击确认重置';
+      resetBtn.classList.add('armed');
+      if (resetTimer !== null) clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        resetArmed = false;
+        resetTimer = null;
+        resetBtn.textContent = '重置世界';
+        resetBtn.classList.remove('armed');
+      }, 3000);
+      return;
+    }
+
+    suppressSave = true;
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    clearSave();
+    window.location.reload();
+  });
+
+  const debugPanel = new DebugPanel(document.body);
+
+  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+  document.addEventListener('mousedown', (event) => {
+    // 自动化环境可能无法获得 PointerLock；点击过画布后仍允许操作。
+    if (!ready || paused || !controls.isStarted) return;
+
+    if (event.button === 0) {
+      breakBlock(world, currentHit);
+      event.preventDefault();
+    } else if (event.button === 2) {
+      placeBlock(world, player, currentHit, hotbar.selectedBlock);
+      event.preventDefault();
+    }
+  });
+
+  const resize = (): void => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+  };
+  window.addEventListener('resize', resize);
+
+  const handlePageHide = (): void => {
+    if (!suppressSave) flushSave();
+  };
+  window.addEventListener('pagehide', handlePageHide);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && !suppressSave) flushSave();
+  });
+
+  flushSave();
+
+  let fps = 60;
+  let lastFrameTime = 0;
+  let statsAt = 0;
+  const lookDirection = new THREE.Vector3();
+
+  if (import.meta.env.DEV) {
+    window.__voxelith = {
+      getStats: () => ({
+        fps: Number(fps.toFixed(1)),
+        seed: world.seed,
+        player: {
+          x: player.x,
+          y: player.y,
+          z: player.z,
+          yaw: player.yaw,
+          pitch: player.pitch,
+          fly: player.fly,
+          grounded: player.grounded,
+        },
+        world: world.getStats(),
+        mesh: scheduler.getStats(),
+        render: {
+          calls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+        },
+        hotbar: {
+          index: hotbar.selectedIndex,
+          block: hotbar.selectedBlock,
+          name: hotbar.selectedName,
+        },
+      }),
+      getPlayer: () => ({
+        x: player.x,
+        y: player.y,
+        z: player.z,
+        yaw: player.yaw,
+        pitch: player.pitch,
+        fly: player.fly,
+        grounded: player.grounded,
+      }),
+      teleport: (x: number, y: number, z: number) => {
+        player.teleport(x, y, z);
+        player.resolveSpawn(world);
+      },
+      flushSave,
+    };
+  }
+
+  const updateLoading = (): void => {
+    const stats = world.getStats();
+    if (!Number.isFinite(stats.centerCx)) return;
+
+    let meshed = 0;
+    for (let dz = -1; dz <= 1; dz += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        if (scheduler.isMeshed(stats.centerCx + dx, stats.centerCz + dz)) meshed += 1;
+      }
+    }
+
+    if (bootMsg) bootMsg.textContent = `正在生成区块 ${meshed}/9`;
+    if (bootBar) bootBar.style.width = `${Math.round((meshed / 9) * 100)}%`;
+
+    if (meshed === 9) {
+      ready = true;
+      player.resolveSpawn(world);
+      bootEl?.classList.add('hidden');
+      hudEl.classList.remove('hidden');
+      flushSave();
+    }
+  };
+
+  renderer.setAnimationLoop((time: number) => {
+    let dt = 0;
+    if (lastFrameTime > 0) {
+      const delta = time - lastFrameTime;
+      dt = Math.min(delta / 1000, MAX_DELTA);
+      if (delta > 0 && delta < 1000) fps = fps * 0.9 + (1000 / delta) * 0.1;
+    }
+    lastFrameTime = time;
+
+    world.update(player.x, player.z);
+    scheduler.update(player.x, player.z);
+
+    if (!ready) updateLoading();
+    else if (!paused) player.update(dt, controls.input, world);
+
+    camera.position.set(player.x, player.eyeY, player.z);
+    camera.rotation.set(player.pitch, player.yaw, 0);
+
+    camera.getWorldDirection(lookDirection);
+    currentHit = raycastVoxels(
+      world,
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+      lookDirection.x,
+      lookDirection.y,
+      lookDirection.z,
+      MAX_RAY_DISTANCE,
+    );
+    selection.set(ready && !paused ? currentHit : null);
+
+    renderer.render(scene, camera);
+
+    if (time - statsAt > 500) {
+      statsAt = time;
+      const worldStats = world.getStats();
+      const meshStats = scheduler.getStats();
+      const info = renderer.info.render;
+      debugPanel.setText(
+        `FPS ${fps.toFixed(0)}  calls ${info.calls}  tris ${info.triangles}\n` +
+          `pos ${player.x.toFixed(1)},${player.y.toFixed(1)},${player.z.toFixed(1)}  ` +
+          `chunk ${worldStats.centerCx},${worldStats.centerCz}  ` +
+          `fly ${player.fly ? 1 : 0}  ground ${player.grounded ? 1 : 0}\n` +
+          `chunks ${worldStats.loadedChunks}  meshes ${chunkRenderer.getMeshCount()}  ` +
+          `dirty ${meshStats.dirty}  mesh+ ${meshStats.inFlight}\n` +
+          `seed ${world.seed}  slot ${hotbar.selectedIndex + 1} ${hotbar.selectedName}  ` +
+          `edits ${worldStats.edits}`,
+      );
+    }
+  });
+}
+
+void boot();

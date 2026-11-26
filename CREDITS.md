@@ -1,0 +1,32 @@
+# 外部素材与第三方组件来源
+
+## Kenney Voxel Pack (base)
+
+- 作者：Kenney Vleugels（Kenney）
+- 来源：https://kenney.nl/assets/voxel-pack
+- 许可证：Creative Commons Zero（CC0 1.0）
+- 许可证全文：`public/assets/kenney/License.txt`
+- 获取日期：2026-11-26
+- 修改说明：未修改原始切片；运行时由 `src/render/atlas.ts` 拼入纹理图集。
+
+使用文件（`public/assets/kenney/tiles/`）：
+
+| 文件 | 用途 |
+| --- | --- |
+| `grass_top.png` | 草方块顶面 |
+| `dirt.png` | 泥土 |
+| `dirt_grass.png` | 草方块侧面 |
+| `stone.png` | 石头 |
+| `sand.png` | 沙子 |
+| `trunk_top.png` | 原木顶/底面 |
+| `trunk_side.png` | 原木侧面 |
+| `leaves.png` | 树叶 |
+| `wood.png` | 木板 |
+| `brick_red.png` | 红砖 |
+| `greystone.png` | 圆石 / 基岩 |
+
+## three.js
+
+- 版本：0.187.0
+- 许可证：MIT
+- 来源：https://threejs.org/
