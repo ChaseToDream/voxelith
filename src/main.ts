@@ -1,6 +1,6 @@
 import './styles.css';
 import * as THREE from 'three';
-import { Block } from './core/blocks';
+import { Block, getBlockDef } from './core/blocks';
 import { ChestStore, chestKey } from './core/chests';
 import { DEFAULT_WORLD_TIME, MAX_DELTA, MAX_RAY_DISTANCE, WATER_LEVEL } from './core/constants';
 import { DropSystem } from './core/drops';
@@ -46,6 +46,13 @@ declare global {
   interface Window {
     __voxelith?: VoxelithDevApi;
   }
+}
+
+const FACING_NAMES = ['北', '东', '南', '西'];
+
+function getFacing(yaw: number): { name: string; degrees: number } {
+  const degrees = ((((-yaw * 180) / Math.PI) % 360) + 360) % 360;
+  return { name: FACING_NAMES[Math.round(degrees / 90) % 4], degrees };
 }
 
 async function boot(): Promise<void> {
@@ -225,7 +232,8 @@ async function boot(): Promise<void> {
       }
 
       if (hintEl) {
-        hintEl.textContent = '点击画面继续 · WASD 移动 · 空格跳跃 · Shift 疾跑 · F 飞行 · E 背包 · Esc 暂停';
+        hintEl.textContent =
+          '点击画面继续 · WASD 移动 · 空格跳跃 · Shift 疾跑 · F 飞行 · E 背包 · F3 调试信息 · Esc 暂停';
         hintEl.classList.remove('hidden');
       }
     },
@@ -570,26 +578,34 @@ async function boot(): Promise<void> {
 
     renderer.render(scene, camera);
 
-    if (time - statsAt > 500) {
+    if (time - statsAt > 250) {
       statsAt = time;
       const worldStats = world.getStats();
       const meshStats = scheduler.getStats();
       const meshCounts = chunkRenderer.getMeshCounts();
       const info = renderer.info.render;
+      const facing = getFacing(player.yaw);
+      const mode = player.fly ? '飞行' : player.inWater ? '游泳' : '行走';
+      const target = currentHit
+        ? `${getBlockDef(currentHit.blockId).name} ${currentHit.x} ${currentHit.y} ${currentHit.z}`
+        : '无';
+
       debugPanel.setText(
-        `FPS ${fps.toFixed(0)}  calls ${info.calls}  tris ${info.triangles}\n` +
-          `pos ${player.x.toFixed(1)},${player.y.toFixed(1)},${player.z.toFixed(1)}  ` +
-          `chunk ${worldStats.centerCx},${worldStats.centerCz}  ` +
-          `fly ${player.fly ? 1 : 0}  ground ${player.grounded ? 1 : 0}  ` +
-          `water ${player.inWater ? 1 : 0}\n` +
-          `chunks ${worldStats.loadedChunks}  meshes ${meshCounts.opaque}+${meshCounts.transparent}  ` +
-          `drops ${drops.drops.length}  chests ${chestStore.size}  ` +
-          `dirty ${meshStats.dirty}  mesh+ ${meshStats.inFlight}\n` +
-          `seed ${world.seed}  time ${dayNight.getClock()} (${dayNight.time.toFixed(2)})  ` +
-          `slot ${inventory.selected + 1} ${hotbar.selectedName} ` +
-          `${hotbar.selectedStack ? `×${hotbar.selectedStack.count}` : ''}  ` +
-          `bag ${inventoryOpen ? 1 : 0}  ` +
-          `edits ${worldStats.edits}`,
+        `VOXELITH 调试信息 · F3 隐藏\n` +
+          `FPS ${fps.toFixed(0)} · 帧时 ${(1000 / Math.max(fps, 1)).toFixed(1)} ms\n` +
+          `坐标 ${player.x.toFixed(2)} / ${player.y.toFixed(2)} / ${player.z.toFixed(2)}\n` +
+          `方块 ${Math.floor(player.x)} ${Math.floor(player.y)} ${Math.floor(player.z)} · ` +
+          `区块 ${worldStats.centerCx} ${worldStats.centerCz}\n` +
+          `朝向 ${facing.name} ${facing.degrees.toFixed(0)}° · ${mode} · ` +
+          `着地 ${player.grounded ? '是' : '否'} · 水中 ${player.inWater ? '是' : '否'}\n` +
+          `指向 ${target}\n` +
+          `时间 ${dayNight.getClock()} (${dayNight.time.toFixed(2)}) · 种子 ${world.seed}\n` +
+          `已加载 ${worldStats.loadedChunks} 区块 · 网格 ${meshCounts.opaque}+${meshCounts.transparent} · ` +
+          `绘制 ${info.calls} · 三角面 ${info.triangles.toLocaleString()}\n` +
+          `掉落 ${drops.drops.length} · 储物箱 ${chestStore.size} · 编辑 ${worldStats.edits} · ` +
+          `待建网 ${meshStats.dirty} · 建网中 ${meshStats.inFlight}\n` +
+          `快捷栏 ${inventory.selected + 1} ${hotbar.selectedName} ` +
+          `${hotbar.selectedStack ? `×${hotbar.selectedStack.count}` : ''}`,
       );
     }
   });

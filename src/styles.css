@@ -505,11 +505,12 @@ canvas#gl {
   position: fixed;
   left: 12px;
   top: 12px;
-  z-index: 30;
+  z-index: 9;
   margin: 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: rgba(8, 12, 16, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(8, 12, 16, 0.62);
   color: #d8f0e2;
   font: 12px/1.55 ui-monospace, 'Cascadia Mono', Consolas, monospace;
   white-space: pre;
