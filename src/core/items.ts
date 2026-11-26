@@ -31,6 +31,8 @@ const ITEM_BLOCK_IDS: readonly number[] = [
   Block.COBBLE,
   Block.WATER,
   Block.GLASS,
+  Block.WORKBENCH,
+  Block.STONE_BRICK,
 ];
 
 const TILE_OVERRIDES: Readonly<Record<number, TileName>> = {

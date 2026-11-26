@@ -14,6 +14,8 @@ export const Block = {
   BEDROCK: 10,
   WATER: 11,
   GLASS: 12,
+  WORKBENCH: 13,
+  STONE_BRICK: 14,
 } as const;
 
 export type BlockId = number;
@@ -150,6 +152,26 @@ const DEFS: readonly BlockDef[] = [
     side: 'glass',
     solid: true,
     opaque: false,
+    breakable: true,
+  },
+  {
+    id: Block.WORKBENCH,
+    name: '工作台',
+    top: 'trunk_top',
+    bottom: 'trunk_top',
+    side: 'wood',
+    solid: true,
+    opaque: true,
+    breakable: true,
+  },
+  {
+    id: Block.STONE_BRICK,
+    name: '石砖',
+    top: 'stone',
+    bottom: 'stone',
+    side: 'stone',
+    solid: true,
+    opaque: true,
     breakable: true,
   },
 ];

@@ -1,6 +1,6 @@
 import type { Inventory, ItemStack, SlotArea } from '../core/inventory';
 import { getItemDef } from '../core/items';
-import { consumeIngredients, matchRecipe } from '../core/recipes';
+import { craftAll, craftOnce, matchRecipe, RECIPES } from '../core/recipes';
 import type { Recipe } from '../core/recipes';
 
 export interface InventoryUIOptions {
@@ -25,7 +25,12 @@ export class InventoryUI {
   private readonly cursorImage: HTMLImageElement;
   private readonly cursorCount: HTMLElement;
   private readonly slotEls = new Map<string, HTMLElement>();
-  private readonly craftGrid: Array<ItemStack | null> = [null, null, null, null];
+  private readonly craftGrid: Array<ItemStack | null> = new Array(9).fill(null);
+  private readonly craftGridEl: HTMLElement;
+  private readonly craftLabelEl: HTMLElement;
+  private readonly titleEl: HTMLElement;
+  private readonly recipeChips: Array<{ el: HTMLElement; minSlots: number }> = [];
+  private craftSize = 2;
   private cursor: ItemStack | null = null;
   private opened = false;
   private mouseX = 0;
@@ -41,26 +46,60 @@ export class InventoryUI {
 
     const card = createDiv('inv-card');
 
-    const title = createDiv('inv-title');
-    title.textContent = '背包';
+    this.titleEl = createDiv('inv-title');
+    this.titleEl.textContent = '背包';
 
-    const craftLabel = createDiv('inv-section');
-    craftLabel.textContent = '合成';
+    this.craftLabelEl = createDiv('inv-section');
+    this.craftLabelEl.textContent = '合成';
 
     const craftRow = createDiv('inv-craft-row');
-    const craftGrid = createDiv('inv-craft-grid');
-    for (let index = 0; index < this.craftGrid.length; index += 1) {
-      craftGrid.appendChild(this.createSlot('craft', index));
-    }
+    this.craftGridEl = createDiv('inv-craft-grid');
+    this.rebuildCraftGrid();
     const arrow = createDiv('inv-arrow');
     arrow.textContent = '→';
     const output = this.createSlot('output', 0);
     output.classList.add('inv-output');
-    craftRow.append(craftGrid, arrow, output);
+    craftRow.append(this.craftGridEl, arrow, output);
 
     const mainGrid = createDiv('inv-grid');
     for (let index = 0; index < inventory.main.length; index += 1) {
       mainGrid.appendChild(this.createSlot('main', index));
+    }
+
+    const recipes = createDiv('inv-recipes');
+    for (const recipe of RECIPES) {
+      const chip = createDiv('inv-recipe');
+      const unique = new Set(recipe.ingredients);
+      if (unique.size === 1) {
+        chip.appendChild(this.createIcon(recipe.ingredients[0]));
+        if (recipe.ingredients.length > 1) {
+          const amount = document.createElement('span');
+          amount.className = 'inv-recipe-count';
+          amount.textContent = `×${recipe.ingredients.length}`;
+          chip.appendChild(amount);
+        }
+      } else {
+        for (const itemId of recipe.ingredients) chip.appendChild(this.createIcon(itemId));
+      }
+      const arrow = document.createElement('span');
+      arrow.className = 'inv-recipe-arrow';
+      arrow.textContent = '→';
+      chip.appendChild(arrow);
+      chip.appendChild(this.createIcon(recipe.result.itemId));
+      if (recipe.result.count > 1) {
+        const count = document.createElement('span');
+        count.className = 'inv-recipe-count';
+        count.textContent = `×${recipe.result.count}`;
+        chip.appendChild(count);
+      }
+      const ingredientName = getItemDef(recipe.ingredients[0])?.name ?? '';
+      const names =
+        unique.size === 1
+          ? `${ingredientName}${recipe.ingredients.length > 1 ? ` ×${recipe.ingredients.length}` : ''}`
+          : recipe.ingredients.map((itemId) => getItemDef(itemId)?.name ?? '').join(' + ');
+      chip.title = `${names} → ${getItemDef(recipe.result.itemId)?.name ?? ''} ×${recipe.result.count}`;
+      recipes.appendChild(chip);
+      this.recipeChips.push({ el: chip, minSlots: recipe.ingredients.length });
     }
 
     const hotbarLabel = createDiv('inv-section');
@@ -72,7 +111,7 @@ export class InventoryUI {
     }
 
     const note = createDiv('inv-note');
-    note.textContent = '点击拿起/放下整组 · Shift 点击快速移动 · 合成格 2×2 · E / Esc 关闭';
+    note.textContent = 'Shift 点击快捷移动/连续合成 · 右键分堆或放 1 个 · E / Esc 关闭';
 
     const close = document.createElement('button');
     close.type = 'button';
@@ -80,7 +119,17 @@ export class InventoryUI {
     close.textContent = '关闭';
     close.addEventListener('click', () => this.closeRequest?.());
 
-    card.append(title, craftLabel, craftRow, mainGrid, hotbarLabel, hotbarGrid, note, close);
+    card.append(
+      this.titleEl,
+      this.craftLabelEl,
+      craftRow,
+      recipes,
+      mainGrid,
+      hotbarLabel,
+      hotbarGrid,
+      note,
+      close,
+    );
 
     this.cursorImage = document.createElement('img');
     this.cursorImage.draggable = false;
@@ -103,8 +152,20 @@ export class InventoryUI {
     return this.opened;
   }
 
-  open(): void {
+  open(mode: 'inventory' | 'workbench' = 'inventory'): void {
     this.opened = true;
+    const size = mode === 'workbench' ? 3 : 2;
+    if (size !== this.craftSize) {
+      this.craftSize = size;
+      this.rebuildCraftGrid();
+    }
+    this.titleEl.textContent = mode === 'workbench' ? '工作台' : '背包';
+    this.craftLabelEl.textContent = mode === 'workbench' ? '工作台 3×3' : '合成';
+    const slots = this.craftSize * this.craftSize;
+    for (const chip of this.recipeChips) {
+      chip.el.classList.toggle('hidden', chip.minSlots > slots);
+    }
+
     this.root.classList.remove('hidden');
     this.mouseX = window.innerWidth / 2;
     this.mouseY = window.innerHeight / 2;
@@ -152,8 +213,42 @@ export class InventoryUI {
     return slot;
   }
 
+  private rebuildCraftGrid(): void {
+    for (const [key, element] of [...this.slotEls]) {
+      if (!key.startsWith('craft:')) continue;
+      element.remove();
+      this.slotEls.delete(key);
+    }
+
+    this.craftGridEl.replaceChildren();
+    this.craftGridEl.style.gridTemplateColumns = `repeat(${this.craftSize}, 46px)`;
+    const slots = this.craftSize * this.craftSize;
+    for (let index = 0; index < slots; index += 1) {
+      this.craftGridEl.appendChild(this.createSlot('craft', index));
+    }
+  }
+
+  private createIcon(itemId: number): HTMLImageElement {
+    const def = getItemDef(itemId);
+    const image = document.createElement('img');
+    image.src = def ? `/assets/kenney/tiles/${def.tile}.png` : '';
+    image.alt = def?.name ?? '';
+    image.draggable = false;
+    return image;
+  }
+
+  private activeCraftGrid(): Array<ItemStack | null> {
+    return this.craftGrid.slice(0, this.craftSize * this.craftSize);
+  }
+
+  private syncActiveCraftGrid(grid: Array<ItemStack | null>): void {
+    for (let index = 0; index < grid.length; index += 1) {
+      this.craftGrid[index] = grid[index];
+    }
+  }
+
   private currentRecipe(): Recipe | null {
-    return matchRecipe(this.craftGrid);
+    return matchRecipe(this.activeCraftGrid());
   }
 
   private stackFor(area: UiSlotArea, index: number): ItemStack | null {
@@ -234,15 +329,18 @@ export class InventoryUI {
     this.options.onChange?.();
   }
 
-  private craftOnce(): void {
+  private craft(continuous: boolean): void {
     if (this.cursor) return;
-    const recipe = this.currentRecipe();
-    if (!recipe) return;
-    if (!this.inventory.hasSpaceFor(recipe.result.itemId, recipe.result.count)) return;
-    if (!consumeIngredients(this.craftGrid, recipe)) return;
+    if (!this.currentRecipe()) return;
 
-    this.inventory.add(recipe.result.itemId, recipe.result.count);
-    this.commit();
+    const grid = this.activeCraftGrid();
+    const crafted = continuous
+      ? craftAll(grid, this.inventory, 64)
+      : craftOnce(grid, this.inventory) !== null
+        ? 1
+        : 0;
+    this.syncActiveCraftGrid(grid);
+    if (crafted > 0) this.commit();
   }
 
   private readonly handleMouseMove = (event: MouseEvent): void => {
@@ -253,7 +351,7 @@ export class InventoryUI {
   };
 
   private readonly handleMouseDown = (event: MouseEvent): void => {
-    if (!this.opened || event.button !== 0) return;
+    if (!this.opened || (event.button !== 0 && event.button !== 2)) return;
     const target = (event.target as HTMLElement).closest<HTMLElement>('.inv-slot');
     if (!target) return;
 
@@ -267,8 +365,10 @@ export class InventoryUI {
     this.mouseX = event.clientX;
     this.mouseY = event.clientY;
 
+    const right = event.button === 2;
+
     if (area === 'output') {
-      this.craftOnce();
+      this.craft(event.shiftKey);
       return;
     }
 
@@ -279,7 +379,7 @@ export class InventoryUI {
       else this.inventory.setSlot(area, index, stack);
     };
 
-    if (event.shiftKey && !this.cursor) {
+    if (event.shiftKey && !this.cursor && !right) {
       if (area === 'craft') {
         const stack = this.craftGrid[index];
         if (!stack) return;
@@ -293,6 +393,40 @@ export class InventoryUI {
     }
 
     const clicked = getStack();
+
+    if (right) {
+      if (!this.cursor) {
+        if (!clicked) return;
+        const take = Math.ceil(clicked.count / 2);
+        if (take >= clicked.count) {
+          setStack(null);
+          this.cursor = clicked;
+        } else {
+          clicked.count -= take;
+          this.cursor = { itemId: clicked.itemId, count: take };
+        }
+        this.commit();
+        return;
+      }
+
+      if (!clicked) {
+        setStack({ itemId: this.cursor.itemId, count: 1 });
+        this.cursor.count -= 1;
+        if (this.cursor.count <= 0) this.cursor = null;
+        this.commit();
+        return;
+      }
+
+      if (clicked.itemId === this.cursor.itemId) {
+        const def = getItemDef(clicked.itemId);
+        if (!def || clicked.count >= def.maxStack) return;
+        clicked.count += 1;
+        this.cursor.count -= 1;
+        if (this.cursor.count <= 0) this.cursor = null;
+        this.commit();
+      }
+      return;
+    }
 
     if (!this.cursor) {
       if (!clicked) return;

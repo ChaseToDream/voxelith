@@ -1,5 +1,6 @@
 import './styles.css';
 import * as THREE from 'three';
+import { Block } from './core/blocks';
 import { DEFAULT_WORLD_TIME, MAX_DELTA, MAX_RAY_DISTANCE, WATER_LEVEL } from './core/constants';
 import { DropSystem } from './core/drops';
 import { Inventory } from './core/inventory';
@@ -244,13 +245,21 @@ async function boot(): Promise<void> {
     }
   }
 
-  function openInventory(): void {
+  function openOverlay(mode: 'inventory' | 'workbench'): void {
     if (!ready || paused || inventoryOpen) return;
     inventoryOpen = true;
-    inventoryUI.open();
+    inventoryUI.open(mode);
     hudEl?.classList.add('inventory-open');
     hintEl?.classList.add('hidden');
     if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  function openInventory(): void {
+    openOverlay('inventory');
+  }
+
+  function openWorkbench(): void {
+    openOverlay('workbench');
   }
 
   function closeInventory(): void {
@@ -332,6 +341,12 @@ async function boot(): Promise<void> {
       }
       event.preventDefault();
     } else if (event.button === 2) {
+      if (currentHit?.blockId === Block.WORKBENCH) {
+        openWorkbench();
+        event.preventDefault();
+        return;
+      }
+
       const stack = inventory.getSelectedStack();
       const item = stack ? getItemDef(stack.itemId) : undefined;
       if (item?.blockId !== undefined && placeBlock(world, player, currentHit, item.blockId)) {
@@ -396,6 +411,14 @@ async function boot(): Promise<void> {
           count: hotbar.selectedStack?.count ?? 0,
           name: hotbar.selectedName,
         },
+        hit: currentHit
+          ? {
+              x: currentHit.x,
+              y: currentHit.y,
+              z: currentHit.z,
+              blockId: currentHit.blockId,
+            }
+          : null,
         inventoryOpen,
       }),
       getPlayer: () => ({

@@ -16,6 +16,12 @@ export interface Recipe {
   result: RecipeResult;
 }
 
+/** 合成结果写入的最小背包接口。 */
+export interface CraftInventory {
+  hasSpaceFor(itemId: number, count?: number): boolean;
+  add(itemId: number, count: number): number;
+}
+
 /** 2×2 无序配方；新增配方只允许追加。 */
 export const RECIPES: readonly Recipe[] = [
   {
@@ -32,6 +38,26 @@ export const RECIPES: readonly Recipe[] = [
     id: 'sand-to-glass',
     ingredients: [Block.SAND, Block.SAND],
     result: { itemId: Block.GLASS, count: 1 },
+  },
+  {
+    id: 'workbench',
+    ingredients: [Block.PLANKS, Block.PLANKS, Block.PLANKS, Block.PLANKS],
+    result: { itemId: Block.WORKBENCH, count: 1 },
+  },
+  {
+    id: 'stone-bricks',
+    ingredients: [
+      Block.COBBLE,
+      Block.COBBLE,
+      Block.COBBLE,
+      Block.COBBLE,
+      Block.COBBLE,
+      Block.COBBLE,
+      Block.COBBLE,
+      Block.COBBLE,
+      Block.COBBLE,
+    ],
+    result: { itemId: Block.STONE_BRICK, count: 9 },
   },
 ];
 
@@ -89,4 +115,28 @@ export function consumeIngredients(
     if (stack.count <= 0) grid[index] = null;
   }
   return true;
+}
+
+/** 合成一次并写入背包；无配方、无空间或材料不足返回 null。 */
+export function craftOnce(
+  grid: Array<ItemStack | null>,
+  inventory: CraftInventory,
+): Recipe | null {
+  const recipe = matchRecipe(grid);
+  if (!recipe) return null;
+  if (!inventory.hasSpaceFor(recipe.result.itemId, recipe.result.count)) return null;
+  if (!consumeIngredients(grid, recipe)) return null;
+  inventory.add(recipe.result.itemId, recipe.result.count);
+  return recipe;
+}
+
+/** 连续合成，直到材料耗尽、背包满或达到上限；返回合成次数。 */
+export function craftAll(
+  grid: Array<ItemStack | null>,
+  inventory: CraftInventory,
+  limit = 64,
+): number {
+  let crafted = 0;
+  while (crafted < limit && craftOnce(grid, inventory)) crafted += 1;
+  return crafted;
 }
