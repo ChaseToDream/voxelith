@@ -159,6 +159,23 @@ export class Inventory {
     return true;
   }
 
+  /** 是否还能放入指定物品（至少 count 个）。 */
+  hasSpaceFor(itemId: number, count = 1): boolean {
+    const def = getItemDef(itemId);
+    if (!def || !Number.isInteger(count) || count <= 0) return false;
+
+    let space = 0;
+    for (const stack of this.hotbar) {
+      space += stack ? (stack.itemId === itemId ? def.maxStack - stack.count : 0) : def.maxStack;
+      if (space >= count) return true;
+    }
+    for (const stack of this.main) {
+      space += stack ? (stack.itemId === itemId ? def.maxStack - stack.count : 0) : def.maxStack;
+      if (space >= count) return true;
+    }
+    return space >= count;
+  }
+
   /** 整组移动；同物品优先合并到上限，异物品交换。 */
   moveStack(
     fromArea: SlotArea,

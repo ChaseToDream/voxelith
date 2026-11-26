@@ -1,3 +1,5 @@
+import { sanitizeDrops } from './drops';
+import type { SerializedDrop } from './drops';
 import { Inventory, sanitizeSerializedInventory } from './inventory';
 import type { SerializedInventory } from './inventory';
 
@@ -18,6 +20,8 @@ export interface SaveV2 {
   /** 可选：0=午夜、0.25=日出、0.5=正午、0.75=日落。旧存档缺省为早晨。 */
   worldTime?: number;
   inventory: SerializedInventory;
+  /** 地面掉落物；旧 v2 存档缺省为空。 */
+  drops: SerializedDrop[];
   edits: Record<string, Array<[number, number]>>;
 }
 
@@ -123,6 +127,7 @@ function normalizeV2(value: SaveV2): SaveV2 {
     player: value.player,
     worldTime: value.worldTime,
     inventory: sanitizeSerializedInventory(value.inventory),
+    drops: sanitizeDrops(value.drops),
     edits: value.edits,
   };
 }
@@ -142,6 +147,7 @@ export function loadSave(): SaveV2 | null {
     player: rawV1.player,
     worldTime: rawV1.worldTime,
     inventory: Inventory.createStarter(rawV1.hotbar.index).serialize(),
+    drops: [],
     edits: rawV1.edits,
   };
 

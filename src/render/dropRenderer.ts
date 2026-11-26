@@ -74,7 +74,8 @@ export class DropRenderer {
           drop.y + 0.08 + Math.sin(drop.age * 2.5 + drop.phase) * 0.03,
           drop.z,
         );
-        this.dummy.rotation.set(0.35, drop.age * 1.6 + drop.phase, 0.2);
+        const spin = drop.magnetized ? 9 : 1.6;
+        this.dummy.rotation.set(0.35, drop.age * spin + drop.phase, 0.2);
         this.dummy.scale.setScalar(1);
         this.dummy.updateMatrix();
         bucket.mesh.setMatrixAt(index, this.dummy.matrix);

@@ -6,7 +6,9 @@ export const MAX_DROPS = 128;
 export const DROP_HALF_SIZE = 0.14;
 export const DROP_SIZE = DROP_HALF_SIZE * 2;
 export const DROP_PICKUP_DELAY = 0.4;
-export const DROP_PICKUP_RADIUS = 1.6;
+export const DROP_PICKUP_RADIUS = 0.8;
+export const DROP_MAGNET_RADIUS = 2.6;
+export const DROP_MAGNET_SPEED = 8;
 export const DROP_MERGE_RADIUS = 0.9;
 
 const GRAVITY = 22;
@@ -28,6 +30,8 @@ export interface Drop {
   age: number;
   /** 动画相位，避免所有掉落同步浮动。 */
   phase: number;
+  /** 被玩家吸附后忽略重力与地形碰撞，直飞玩家。 */
+  magnetized: boolean;
 }
 
 export interface DropVelocity {
@@ -49,20 +53,71 @@ export interface DropPlayer {
 /** 把物品放入背包，返回放不下的剩余数量。 */
 export type DropCollector = (itemId: number, count: number) => number;
 
+/** 背包是否还能放入该物品；用于避免满包时掉落物吸附后悬停。 */
+export type DropSpaceCheck = (itemId: number) => boolean;
+
+export interface SerializedDrop {
+  itemId: number;
+  count: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface DropSystemOptions {
   maxDrops?: number;
   pickupRadius?: number;
   pickupDelay?: number;
   mergeRadius?: number;
+  magnetRadius?: number;
+  magnetSpeed?: number;
 }
 
-/** 掉落物模型：重力、固体碰撞、同物品合并、近距离自动拾取。 */
+/** 校验并规范化存档中的掉落物；非法条目直接丢弃。 */
+export function sanitizeDrops(value: unknown, maxDrops = MAX_DROPS): SerializedDrop[] {
+  if (!Array.isArray(value)) return [];
+
+  const result: SerializedDrop[] = [];
+  for (const entry of value) {
+    if (result.length >= maxDrops) break;
+    if (typeof entry !== 'object' || entry === null) continue;
+
+    const record = entry as Record<string, unknown>;
+    if (!Number.isInteger(record.itemId) || !Number.isInteger(record.count)) continue;
+
+    const itemId = record.itemId as number;
+    const count = record.count as number;
+    const def = getItemDef(itemId);
+    if (!def || count < 1 || count > def.maxStack) continue;
+
+    const x = record.x;
+    const y = record.y;
+    const z = record.z;
+    if (
+      typeof x !== 'number' ||
+      typeof y !== 'number' ||
+      typeof z !== 'number' ||
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(z)
+    ) {
+      continue;
+    }
+
+    result.push({ itemId, count, x, y, z });
+  }
+  return result;
+}
+
+/** 掉落物模型：重力、固体碰撞、同物品合并、磁吸与近距离自动拾取。 */
 export class DropSystem {
   readonly drops: Drop[] = [];
   private readonly maxDrops: number;
   private readonly pickupRadius: number;
   private readonly pickupDelay: number;
   private readonly mergeRadius: number;
+  private readonly magnetRadius: number;
+  private readonly magnetSpeed: number;
   private nextId = 1;
 
   constructor(options: DropSystemOptions = {}) {
@@ -70,6 +125,8 @@ export class DropSystem {
     this.pickupRadius = options.pickupRadius ?? DROP_PICKUP_RADIUS;
     this.pickupDelay = options.pickupDelay ?? DROP_PICKUP_DELAY;
     this.mergeRadius = options.mergeRadius ?? DROP_MERGE_RADIUS;
+    this.magnetRadius = options.magnetRadius ?? DROP_MAGNET_RADIUS;
+    this.magnetSpeed = options.magnetSpeed ?? DROP_MAGNET_SPEED;
   }
 
   spawn(
@@ -107,6 +164,7 @@ export class DropSystem {
       vz: velocity.vz,
       age: 0,
       phase: Math.random() * Math.PI * 2,
+      magnetized: false,
     };
     this.nextId += 1;
     this.drops.push(drop);
@@ -127,6 +185,7 @@ export class DropSystem {
     world: DropWorld,
     player: DropPlayer,
     collect?: DropCollector,
+    canCollect?: DropSpaceCheck,
   ): number {
     if (!(dt > 0)) return 0;
 
@@ -134,29 +193,101 @@ export class DropSystem {
     const centerY = player.y + 0.9;
     let picked = 0;
 
-    for (let index = this.drops.length - 1; index >= 0; index -= 1) {
-      const drop = this.drops[index];
-      drop.age += step;
-      this.move(drop, world, step);
-
-      if (!collect || drop.age < this.pickupDelay) continue;
-
-      const dx = drop.x - player.x;
-      const dy = drop.y - centerY;
-      const dz = drop.z - player.z;
-      if (dx * dx + dy * dy + dz * dz > this.pickupRadius * this.pickupRadius) continue;
-
+    const take = (drop: Drop, index: number): void => {
+      if (!collect) return;
       const before = drop.count;
       const remaining = Math.max(0, Math.min(before, collect(drop.itemId, before)));
       const taken = before - remaining;
-      if (taken <= 0) continue;
+      if (taken <= 0) {
+        drop.magnetized = false;
+        return;
+      }
 
       drop.count -= taken;
       picked += taken;
       if (drop.count <= 0) this.drops.splice(index, 1);
+    };
+
+    for (let index = this.drops.length - 1; index >= 0; index -= 1) {
+      const drop = this.drops[index];
+      drop.age += step;
+
+      if (!collect || drop.age < this.pickupDelay) {
+        drop.magnetized = false;
+        this.move(drop, world, step);
+        continue;
+      }
+
+      if (canCollect && !canCollect(drop.itemId)) {
+        drop.magnetized = false;
+        this.move(drop, world, step);
+        continue;
+      }
+
+      const dx = player.x - drop.x;
+      const dy = centerY - drop.y;
+      const dz = player.z - drop.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+
+      if (!drop.magnetized && distSq <= this.magnetRadius * this.magnetRadius) {
+        drop.magnetized = true;
+      }
+
+      if (drop.magnetized) {
+        const dist = Math.sqrt(distSq);
+        if (dist <= this.pickupRadius) {
+          take(drop, index);
+          continue;
+        }
+
+        const travel = this.magnetSpeed * step;
+        const ratio = Math.min(1, travel / dist);
+        drop.x += dx * ratio;
+        drop.y += dy * ratio;
+        drop.z += dz * ratio;
+
+        const ndx = player.x - drop.x;
+        const ndy = centerY - drop.y;
+        const ndz = player.z - drop.z;
+        if (
+          ndx * ndx + ndy * ndy + ndz * ndz <=
+          this.pickupRadius * this.pickupRadius
+        ) {
+          take(drop, index);
+        }
+        continue;
+      }
+
+      this.move(drop, world, step);
+
+      const pdx = player.x - drop.x;
+      const pdy = centerY - drop.y;
+      const pdz = player.z - drop.z;
+      if (pdx * pdx + pdy * pdy + pdz * pdz <= this.pickupRadius * this.pickupRadius) {
+        take(drop, index);
+      }
     }
 
     return picked;
+  }
+
+  /** 导出可写入存档的最小状态；速度/年龄不持久化。 */
+  exportDrops(): SerializedDrop[] {
+    return this.drops.map((drop) => ({
+      itemId: drop.itemId,
+      count: drop.count,
+      x: drop.x,
+      y: drop.y,
+      z: drop.z,
+    }));
+  }
+
+  /** 用存档数据重建掉落物；非法条目丢弃，重建后从零开始计时。 */
+  restoreDrops(value: unknown): void {
+    this.clear();
+    for (const saved of sanitizeDrops(value, this.maxDrops)) {
+      this.spawn(saved.itemId, saved.count, saved.x, saved.y, saved.z);
+    }
   }
 
   clear(): void {

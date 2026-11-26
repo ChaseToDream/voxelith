@@ -248,6 +248,41 @@ canvas#gl {
   gap: 4px;
 }
 
+.inv-craft-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.inv-craft-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 46px);
+  gap: 4px;
+}
+
+.inv-arrow {
+  color: #8ca0ad;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.inv-output {
+  cursor: default;
+  background: rgba(87, 199, 133, 0.05);
+}
+
+.inv-output.has-result {
+  border-color: #57c785;
+  box-shadow: 0 0 10px rgba(87, 199, 133, 0.25);
+  cursor: pointer;
+}
+
+.inv-output.has-result:hover {
+  border-color: #8fe3b4;
+  background: rgba(87, 199, 133, 0.14);
+}
+
 .inv-slot {
   position: relative;
   width: 46px;

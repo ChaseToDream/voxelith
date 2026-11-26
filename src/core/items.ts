@@ -13,6 +13,11 @@ export interface ItemDef {
 
 export const MAX_STACK = 64;
 
+/** 非方块物品 ID 从 100 开始。 */
+export const Item = {
+  STICK: 100,
+} as const;
+
 /** 可物品化的方块：AIR 与 BEDROCK 不建物品。 */
 const ITEM_BLOCK_IDS: readonly number[] = [
   Block.GRASS,
@@ -33,16 +38,28 @@ const TILE_OVERRIDES: Readonly<Record<number, TileName>> = {
   [Block.LOG]: 'trunk_side',
 };
 
-const DEFS: readonly ItemDef[] = ITEM_BLOCK_IDS.map((blockId) => {
-  const block = getBlockDef(blockId);
-  return {
-    id: blockId,
-    name: block.name,
-    tile: TILE_OVERRIDES[blockId] ?? block.side,
-    blockId,
+const NON_BLOCK_DEFS: readonly ItemDef[] = [
+  {
+    id: Item.STICK,
+    name: '木棍',
+    tile: 'trunk_side',
     maxStack: MAX_STACK,
-  };
-});
+  },
+];
+
+const DEFS: readonly ItemDef[] = [
+  ...ITEM_BLOCK_IDS.map((blockId) => {
+    const block = getBlockDef(blockId);
+    return {
+      id: blockId,
+      name: block.name,
+      tile: TILE_OVERRIDES[blockId] ?? block.side,
+      blockId,
+      maxStack: MAX_STACK,
+    };
+  }),
+  ...NON_BLOCK_DEFS,
+];
 
 export const ITEMS: ReadonlyMap<number, ItemDef> = new Map(
   DEFS.map((def) => [def.id, def]),

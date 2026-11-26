@@ -70,6 +70,7 @@ async function boot(): Promise<void> {
   const chunkRenderer = new ChunkRenderer(scene, atlas.texture);
   const selection = new SelectionBox(scene);
   const drops = new DropSystem();
+  drops.restoreDrops(saved?.drops ?? []);
   const dropRenderer = new DropRenderer(scene, atlas);
 
   const pool = new WorkerPool();
@@ -96,6 +97,7 @@ async function boot(): Promise<void> {
         fly: player.fly,
       },
       inventory: inventory.serialize(),
+      drops: drops.exportDrops(),
       edits: world.exportEdits(),
     });
   }
@@ -430,6 +432,8 @@ async function boot(): Promise<void> {
           x: drop.x,
           y: drop.y,
           z: drop.z,
+          age: drop.age,
+          magnetized: drop.magnetized,
         })),
       spawnDrop: (itemId: number, count: number, x: number, y: number, z: number) =>
         drops.spawn(itemId, count, x, y, z)?.id ?? null,
@@ -480,7 +484,7 @@ async function boot(): Promise<void> {
           const remaining = inventory.add(itemId, count);
           if (remaining !== count) afterInventoryChange();
           return remaining;
-        });
+        }, (itemId) => inventory.hasSpaceFor(itemId, 1));
       }
       if (!paused) dayNight.update(dt);
     }
