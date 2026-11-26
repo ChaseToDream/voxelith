@@ -314,10 +314,51 @@ canvas#gl {
   gap: 4px;
 }
 
-.inv-armor-row {
+.inv-top {
   display: flex;
-  gap: 4px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
   margin-bottom: 6px;
+}
+
+.inv-top .inv-section {
+  margin: 0 0 6px;
+}
+
+.inv-armor-column {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inv-craft-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.inv-player-preview {
+  width: 132px;
+  height: 196px;
+  margin-top: 19px;
+  padding-bottom: 10px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background:
+    radial-gradient(ellipse at 50% 30%, rgba(87, 199, 133, 0.14), transparent 62%),
+    #10161c;
+  overflow: hidden;
+}
+
+.inv-player-preview svg {
+  width: 108px;
+  height: 162px;
+  display: block;
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.45));
 }
 
 .inv-slot[data-area='armor']::after {
@@ -365,7 +406,6 @@ canvas#gl {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 12px;
 }
 
 .inv-craft-grid {
@@ -394,47 +434,6 @@ canvas#gl {
 .inv-output.has-result:hover {
   border-color: #8fe3b4;
   background: rgba(87, 199, 133, 0.14);
-}
-
-.inv-recipes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-.inv-recipe {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px 5px;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.04);
-  color: #8ca0ad;
-  font-size: 10px;
-}
-
-.inv-recipe.hidden {
-  display: none;
-}
-
-.inv-recipe img {
-  width: 18px;
-  height: 18px;
-  object-fit: cover;
-  image-rendering: pixelated;
-  display: block;
-}
-
-.inv-recipe-arrow {
-  margin: 0 2px;
-  color: #7d919e;
-}
-
-.inv-recipe-count {
-  margin-left: 1px;
-  color: #c8dbe5;
 }
 
 .inv-slot {
