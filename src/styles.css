@@ -191,6 +191,144 @@ canvas#gl {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
 
+.slot-count {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f4fbff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+#hud.inventory-open #crosshair {
+  display: none;
+}
+
+#inventory {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(6, 9, 13, 0.55);
+  backdrop-filter: blur(1.5px);
+}
+
+#inventory.hidden {
+  display: none;
+}
+
+.inv-card {
+  padding: 18px 20px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #1a2129;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+  color: #e8f2f8;
+}
+
+.inv-title {
+  font-size: 16px;
+  letter-spacing: 0.12em;
+  margin-bottom: 12px;
+}
+
+.inv-section {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  color: #8ca0ad;
+  letter-spacing: 0.08em;
+}
+
+.inv-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 46px);
+  gap: 4px;
+}
+
+.inv-slot {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.inv-slot:hover {
+  border-color: rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.inv-slot.inv-selected {
+  border-color: #f4fbff;
+  box-shadow: 0 0 0 2px rgba(87, 199, 133, 0.85) inset;
+}
+
+.inv-slot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+  display: block;
+  pointer-events: none;
+}
+
+.inv-slot .slot-count {
+  pointer-events: none;
+}
+
+.inv-note {
+  margin-top: 12px;
+  font-size: 11px;
+  color: #7d919e;
+  white-space: nowrap;
+}
+
+.inv-close {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid #3a4a56;
+  background: #24303a;
+  color: #e8f2f8;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.inv-close:hover {
+  background: #2d3c48;
+}
+
+.inv-cursor {
+  position: fixed;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 13;
+}
+
+.inv-cursor.hidden {
+  display: none;
+}
+
+.inv-cursor img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+  display: block;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+}
+
 @media (max-height: 520px) {
   .hotbar-slot {
     width: 38px;

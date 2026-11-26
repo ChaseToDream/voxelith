@@ -1,14 +1,10 @@
 import './styles.css';
 import * as THREE from 'three';
-import { HOTBAR_BLOCKS } from './core/blocks';
-import {
-  DEFAULT_WORLD_TIME,
-  MAX_DELTA,
-  MAX_RAY_DISTANCE,
-  WATER_LEVEL,
-} from './core/constants';
+import { DEFAULT_WORLD_TIME, MAX_DELTA, MAX_RAY_DISTANCE, WATER_LEVEL } from './core/constants';
+import { Inventory } from './core/inventory';
 import { MeshScheduler } from './core/meshScheduler';
 import { createSeed, terrainHeight } from './core/noise';
+import { getItemDef } from './core/items';
 import { raycastVoxels } from './core/raycast';
 import type { RaycastHit } from './core/raycast';
 import { clearSave, loadSave, writeSave } from './core/save';
@@ -23,6 +19,7 @@ import { createWorldScene } from './render/scene';
 import { SelectionBox } from './render/selection';
 import { DebugPanel } from './ui/debug';
 import { Hotbar } from './ui/hotbar';
+import { InventoryUI } from './ui/inventory';
 
 interface VoxelithDevApi {
   getStats: () => unknown;
@@ -33,6 +30,8 @@ interface VoxelithDevApi {
   setTime: (time: number) => void;
   teleport: (x: number, y: number, z: number) => void;
   flushSave: () => void;
+  getInventory: () => unknown;
+  giveItem: (itemId: number, count: number) => number;
 }
 
 declare global {
@@ -89,7 +88,7 @@ async function boot(): Promise<void> {
         pitch: player.pitch,
         fly: player.fly,
       },
-      hotbar: { index: hotbar.selectedIndex, slots: [...HOTBAR_BLOCKS] },
+      inventory: inventory.serialize(),
       edits: world.exportEdits(),
     });
   }
@@ -148,10 +147,26 @@ async function boot(): Promise<void> {
   const hintEl = document.querySelector<HTMLElement>('#hint');
   if (!hudEl) throw new Error('#hud not found');
 
-  const hotbar = new Hotbar(hudEl, {
-    index: saved?.hotbar.index ?? 0,
+  const inventory = saved ? new Inventory() : Inventory.createStarter();
+  if (saved) inventory.deserialize(saved.inventory);
+
+  let inventoryOpen = false;
+
+  const hotbar = new Hotbar(hudEl, inventory, {
+    canSelect: () => !inventoryOpen,
     onChange: scheduleSave,
   });
+
+  const inventoryUI = new InventoryUI(document.body, inventory, {
+    onChange: afterInventoryChange,
+  });
+  inventoryUI.closeRequest = closeInventory;
+
+  function afterInventoryChange(): void {
+    hotbar.refresh();
+    inventoryUI.refresh();
+    scheduleSave();
+  }
 
   const pauseEl = document.querySelector<HTMLElement>('#pause');
   const pauseSeedEl = document.querySelector<HTMLElement>('#pauseSeed');
@@ -179,6 +194,8 @@ async function boot(): Promise<void> {
   const controls = new PlayerControls(canvas, player, {
     onStart: () => hintEl?.classList.add('hidden'),
     onLockChange: (locked) => {
+      if (inventoryOpen) return;
+
       if (locked) {
         everLocked = true;
         setPaused(false);
@@ -193,7 +210,7 @@ async function boot(): Promise<void> {
       }
 
       if (hintEl) {
-        hintEl.textContent = '点击画面继续 · WASD 移动 · 空格跳跃 · Shift 疾跑 · F 飞行 · Esc 暂停';
+        hintEl.textContent = '点击画面继续 · WASD 移动 · 空格跳跃 · Shift 疾跑 · F 飞行 · E 背包 · Esc 暂停';
         hintEl.classList.remove('hidden');
       }
     },
@@ -205,6 +222,10 @@ async function boot(): Promise<void> {
 
   function resumeGame(): void {
     setPaused(false);
+    requestPointerLock();
+  }
+
+  function requestPointerLock(): void {
     if (!canvas) return;
     try {
       const result = canvas.requestPointerLock() as unknown;
@@ -214,8 +235,41 @@ async function boot(): Promise<void> {
     }
   }
 
+  function openInventory(): void {
+    if (!ready || paused || inventoryOpen) return;
+    inventoryOpen = true;
+    inventoryUI.open();
+    hudEl?.classList.add('inventory-open');
+    hintEl?.classList.add('hidden');
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  function closeInventory(): void {
+    if (!inventoryOpen) return;
+    inventoryOpen = false;
+    inventoryUI.close();
+    hudEl?.classList.remove('inventory-open');
+    requestPointerLock();
+  }
+
   window.addEventListener('keydown', (event) => {
-    if (event.code !== 'Escape' || !ready || !controls.isStarted) return;
+    if (!ready || !controls.isStarted) return;
+
+    if (event.code === 'KeyE') {
+      if (paused) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (inventoryOpen) closeInventory();
+      else openInventory();
+      return;
+    }
+
+    if (event.code !== 'Escape') return;
+
+    if (inventoryOpen) {
+      closeInventory();
+      return;
+    }
 
     if (paused) {
       resumeGame();
@@ -256,13 +310,19 @@ async function boot(): Promise<void> {
   canvas.addEventListener('contextmenu', (event) => event.preventDefault());
   document.addEventListener('mousedown', (event) => {
     // 自动化环境可能无法获得 PointerLock；点击过画布后仍允许操作。
-    if (!ready || paused || !controls.isStarted) return;
+    if (!ready || paused || inventoryOpen || !controls.isStarted) return;
 
     if (event.button === 0) {
       breakBlock(world, currentHit);
       event.preventDefault();
     } else if (event.button === 2) {
-      placeBlock(world, player, currentHit, hotbar.selectedBlock);
+      const stack = inventory.getSelectedStack();
+      const item = stack ? getItemDef(stack.itemId) : undefined;
+      if (item?.blockId !== undefined && placeBlock(world, player, currentHit, item.blockId)) {
+        inventory.consumeSelected(1);
+        hotbar.refresh();
+        scheduleSave();
+      }
       event.preventDefault();
     }
   });
@@ -316,9 +376,11 @@ async function boot(): Promise<void> {
         },
         hotbar: {
           index: hotbar.selectedIndex,
-          block: hotbar.selectedBlock,
+          itemId: hotbar.selectedStack?.itemId ?? 0,
+          count: hotbar.selectedStack?.count ?? 0,
           name: hotbar.selectedName,
         },
+        inventoryOpen,
       }),
       getPlayer: () => ({
         x: player.x,
@@ -340,6 +402,12 @@ async function boot(): Promise<void> {
         player.resolveSpawn(world);
       },
       flushSave,
+      getInventory: () => inventory.serialize(),
+      giveItem: (itemId: number, count: number) => {
+        const remaining = inventory.add(itemId, count);
+        afterInventoryChange();
+        return remaining;
+      },
     };
   }
 
@@ -379,9 +447,9 @@ async function boot(): Promise<void> {
     scheduler.update(player.x, player.z);
 
     if (!ready) updateLoading();
-    else if (!paused) {
-      player.update(dt, controls.input, world);
-      dayNight.update(dt);
+    else {
+      if (!paused && !inventoryOpen) player.update(dt, controls.input, world);
+      if (!paused) dayNight.update(dt);
     }
 
     camera.position.set(player.x, player.eyeY, player.z);
@@ -398,7 +466,7 @@ async function boot(): Promise<void> {
       lookDirection.z,
       MAX_RAY_DISTANCE,
     );
-    selection.set(ready && !paused ? currentHit : null);
+    selection.set(ready && !paused && !inventoryOpen ? currentHit : null);
 
     renderer.render(scene, camera);
 
@@ -417,7 +485,9 @@ async function boot(): Promise<void> {
           `chunks ${worldStats.loadedChunks}  meshes ${meshCounts.opaque}+${meshCounts.transparent}  ` +
           `dirty ${meshStats.dirty}  mesh+ ${meshStats.inFlight}\n` +
           `seed ${world.seed}  time ${dayNight.getClock()} (${dayNight.time.toFixed(2)})  ` +
-          `slot ${hotbar.selectedIndex + 1} ${hotbar.selectedName}  ` +
+          `slot ${inventory.selected + 1} ${hotbar.selectedName} ` +
+          `${hotbar.selectedStack ? `×${hotbar.selectedStack.count}` : ''}  ` +
+          `bag ${inventoryOpen ? 1 : 0}  ` +
           `edits ${worldStats.edits}`,
       );
     }

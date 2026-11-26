@@ -1,3 +1,6 @@
+import { Inventory, sanitizeSerializedInventory } from './inventory';
+import type { SerializedInventory } from './inventory';
+
 export interface SavedPlayer {
   x: number;
   y: number;
@@ -7,23 +10,33 @@ export interface SavedPlayer {
   fly: boolean;
 }
 
-export interface SavedHotbar {
-  index: number;
-  slots: number[];
+export interface SaveV2 {
+  v: 2;
+  seed: number;
+  savedAt: number;
+  player: SavedPlayer;
+  /** 可选：0=午夜、0.25=日出、0.5=正午、0.75=日落。旧存档缺省为早晨。 */
+  worldTime?: number;
+  inventory: SerializedInventory;
+  edits: Record<string, Array<[number, number]>>;
 }
 
-export interface SaveV1 {
+/** 仅用于读取旧存档并迁移，不再写入。 */
+interface SaveV1 {
   v: 1;
   seed: number;
   savedAt: number;
   player: SavedPlayer;
-  hotbar: SavedHotbar;
+  hotbar: {
+    index: number;
+    slots: number[];
+  };
   edits: Record<string, Array<[number, number]>>;
-  /** 可选：0=午夜、0.25=日出、0.5=正午、0.75=日落。旧存档缺省为早晨。 */
   worldTime?: number;
 }
 
-const STORAGE_KEY = 'voxelith:save:v1';
+const STORAGE_KEY_V1 = 'voxelith:save:v1';
+const STORAGE_KEY_V2 = 'voxelith:save:v2';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -33,17 +46,40 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+function isPlayer(value: unknown): value is SavedPlayer {
+  if (!isRecord(value)) return false;
+  for (const key of ['x', 'y', 'z', 'yaw', 'pitch'] as const) {
+    if (!isFiniteNumber(value[key])) return false;
+  }
+  return typeof value.fly === 'boolean';
+}
+
+function isWorldTime(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0 && value < 1;
+}
+
+function isEdits(value: unknown): value is Record<string, Array<[number, number]>> {
+  return isRecord(value);
+}
+
+function isSaveV2(value: unknown): value is SaveV2 {
+  if (!isRecord(value) || value.v !== 2) return false;
+  if (!isFiniteNumber(value.seed)) return false;
+  if (!isFiniteNumber(value.savedAt)) return false;
+  if (!isPlayer(value.player)) return false;
+  if (!isRecord(value.inventory)) return false;
+  if (!isEdits(value.edits)) return false;
+  if (value.worldTime !== undefined && !isWorldTime(value.worldTime)) return false;
+  return true;
+}
+
 function isSaveV1(value: unknown): value is SaveV1 {
   if (!isRecord(value) || value.v !== 1) return false;
   if (!isFiniteNumber(value.seed)) return false;
   if (!isFiniteNumber(value.savedAt)) return false;
-
-  const player = value.player;
-  if (!isRecord(player)) return false;
-  for (const key of ['x', 'y', 'z', 'yaw', 'pitch'] as const) {
-    if (!isFiniteNumber(player[key])) return false;
-  }
-  if (typeof player.fly !== 'boolean') return false;
+  if (!isPlayer(value.player)) return false;
+  if (!isEdits(value.edits)) return false;
+  if (value.worldTime !== undefined && !isWorldTime(value.worldTime)) return false;
 
   const hotbar = value.hotbar;
   if (!isRecord(hotbar)) return false;
@@ -56,31 +92,22 @@ function isSaveV1(value: unknown): value is SaveV1 {
     return false;
   }
 
-  if (!isRecord(value.edits)) return false;
-
-  if (value.worldTime !== undefined) {
-    if (!isFiniteNumber(value.worldTime)) return false;
-    if (value.worldTime < 0 || value.worldTime >= 1) return false;
-  }
-
   return true;
 }
 
-export function loadSave(): SaveV1 | null {
+function readRaw(key: string): unknown {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    return isSaveV1(parsed) ? parsed : null;
+    return JSON.parse(raw) as unknown;
   } catch {
     return null;
   }
 }
 
-export function writeSave(data: Omit<SaveV1, 'v' | 'savedAt'>): boolean {
+function writeRawV2(payload: SaveV2): boolean {
   try {
-    const payload: SaveV1 = { v: 1, savedAt: Date.now(), ...data };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(payload));
     return true;
   } catch (error) {
     console.warn('存档写入失败', error);
@@ -88,9 +115,55 @@ export function writeSave(data: Omit<SaveV1, 'v' | 'savedAt'>): boolean {
   }
 }
 
+function normalizeV2(value: SaveV2): SaveV2 {
+  return {
+    v: 2,
+    seed: value.seed,
+    savedAt: value.savedAt,
+    player: value.player,
+    worldTime: value.worldTime,
+    inventory: sanitizeSerializedInventory(value.inventory),
+    edits: value.edits,
+  };
+}
+
+/** 优先读 v2；没有则把 v1 迁移为 v2（保留世界、玩家、时间与编辑）。 */
+export function loadSave(): SaveV2 | null {
+  const rawV2 = readRaw(STORAGE_KEY_V2);
+  if (isSaveV2(rawV2)) return normalizeV2(rawV2);
+
+  const rawV1 = readRaw(STORAGE_KEY_V1);
+  if (!isSaveV1(rawV1)) return null;
+
+  const migrated: SaveV2 = {
+    v: 2,
+    seed: rawV1.seed,
+    savedAt: rawV1.savedAt,
+    player: rawV1.player,
+    worldTime: rawV1.worldTime,
+    inventory: Inventory.createStarter(rawV1.hotbar.index).serialize(),
+    edits: rawV1.edits,
+  };
+
+  if (writeRawV2(migrated)) {
+    try {
+      localStorage.removeItem(STORAGE_KEY_V1);
+    } catch {
+      // 忽略隐私模式下的存储异常。
+    }
+  }
+
+  return migrated;
+}
+
+export function writeSave(data: Omit<SaveV2, 'v' | 'savedAt'>): boolean {
+  return writeRawV2({ v: 2, savedAt: Date.now(), ...data });
+}
+
 export function clearSave(): void {
   try {
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY_V1);
+    localStorage.removeItem(STORAGE_KEY_V2);
   } catch {
     // 忽略隐私模式下的存储异常。
   }
