@@ -19,6 +19,8 @@ export interface SaveV1 {
   player: SavedPlayer;
   hotbar: SavedHotbar;
   edits: Record<string, Array<[number, number]>>;
+  /** 可选：0=午夜、0.25=日出、0.5=正午、0.75=日落。旧存档缺省为早晨。 */
+  worldTime?: number;
 }
 
 const STORAGE_KEY = 'voxelith:save:v1';
@@ -55,6 +57,12 @@ function isSaveV1(value: unknown): value is SaveV1 {
   }
 
   if (!isRecord(value.edits)) return false;
+
+  if (value.worldTime !== undefined) {
+    if (!isFiniteNumber(value.worldTime)) return false;
+    if (value.worldTime < 0 || value.worldTime >= 1) return false;
+  }
+
   return true;
 }
 

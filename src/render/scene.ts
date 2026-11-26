@@ -1,18 +1,15 @@
 import * as THREE from 'three';
-import { RENDER_DISTANCE } from '../core/constants';
+import { DEFAULT_WORLD_TIME } from '../core/constants';
+import { DayNightCycle } from './dayNight';
 
 export interface WorldScene {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  dayNight: DayNightCycle;
 }
 
-const SKY_COLOR = 0x87ceeb;
-const VIEW_BLOCKS = RENDER_DISTANCE * 16;
-
-export function createWorldScene(): WorldScene {
+export function createWorldScene(initialTime = DEFAULT_WORLD_TIME): WorldScene {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(SKY_COLOR);
-  scene.fog = new THREE.Fog(SKY_COLOR, VIEW_BLOCKS * 0.62, VIEW_BLOCKS * 0.98);
 
   const camera = new THREE.PerspectiveCamera(
     75,
@@ -21,12 +18,7 @@ export function createWorldScene(): WorldScene {
     220,
   );
 
-  const hemisphere = new THREE.HemisphereLight(0xffffff, 0x445566, 1);
-  scene.add(hemisphere);
+  const dayNight = new DayNightCycle(scene, initialTime);
 
-  const sun = new THREE.DirectionalLight(0xffffff, 0.75);
-  sun.position.set(60, 110, 35);
-  scene.add(sun);
-
-  return { scene, camera };
+  return { scene, camera, dayNight };
 }

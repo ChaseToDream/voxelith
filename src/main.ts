@@ -1,7 +1,12 @@
 import './styles.css';
 import * as THREE from 'three';
 import { HOTBAR_BLOCKS } from './core/blocks';
-import { MAX_DELTA, MAX_RAY_DISTANCE, WATER_LEVEL } from './core/constants';
+import {
+  DEFAULT_WORLD_TIME,
+  MAX_DELTA,
+  MAX_RAY_DISTANCE,
+  WATER_LEVEL,
+} from './core/constants';
 import { MeshScheduler } from './core/meshScheduler';
 import { createSeed, terrainHeight } from './core/noise';
 import { raycastVoxels } from './core/raycast';
@@ -24,6 +29,8 @@ interface VoxelithDevApi {
   getPlayer: () => unknown;
   getBlock: (x: number, y: number, z: number) => number;
   setBlock: (x: number, y: number, z: number, id: number) => boolean;
+  getTime: () => number;
+  setTime: (time: number) => void;
   teleport: (x: number, y: number, z: number) => void;
   flushSave: () => void;
 }
@@ -47,7 +54,10 @@ async function boot(): Promise<void> {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-  const { scene, camera } = createWorldScene();
+  const saved = loadSave();
+  const { scene, camera, dayNight } = createWorldScene(
+    saved?.worldTime ?? DEFAULT_WORLD_TIME,
+  );
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   camera.rotation.order = 'YXZ';
@@ -56,7 +66,6 @@ async function boot(): Promise<void> {
   const chunkRenderer = new ChunkRenderer(scene, atlas.texture);
   const selection = new SelectionBox(scene);
 
-  const saved = loadSave();
   const pool = new WorkerPool();
   let scheduler!: MeshScheduler;
 
@@ -71,6 +80,7 @@ async function boot(): Promise<void> {
 
     writeSave({
       seed: world.seed,
+      worldTime: dayNight.time,
       player: {
         x: player.x,
         y: player.y,
@@ -159,7 +169,9 @@ async function boot(): Promise<void> {
     paused = value;
     pauseEl?.classList.toggle('hidden', !value);
     if (value) {
-      if (pauseSeedEl) pauseSeedEl.textContent = `种子 ${world.seed}`;
+      if (pauseSeedEl) {
+        pauseSeedEl.textContent = `种子 ${world.seed} · 时间 ${dayNight.getClock()}`;
+      }
       flushSave();
     }
   }
@@ -295,6 +307,8 @@ async function boot(): Promise<void> {
         },
         world: world.getStats(),
         mesh: scheduler.getStats(),
+        time: dayNight.time,
+        clock: dayNight.getClock(),
         render: {
           calls: renderer.info.render.calls,
           triangles: renderer.info.render.triangles,
@@ -319,6 +333,8 @@ async function boot(): Promise<void> {
       getBlock: (x: number, y: number, z: number) => world.getBlock(x, y, z),
       setBlock: (x: number, y: number, z: number, id: number) =>
         world.setBlock(x, y, z, id),
+      getTime: () => dayNight.time,
+      setTime: (time: number) => dayNight.setTime(time),
       teleport: (x: number, y: number, z: number) => {
         player.teleport(x, y, z);
         player.resolveSpawn(world);
@@ -363,7 +379,10 @@ async function boot(): Promise<void> {
     scheduler.update(player.x, player.z);
 
     if (!ready) updateLoading();
-    else if (!paused) player.update(dt, controls.input, world);
+    else if (!paused) {
+      player.update(dt, controls.input, world);
+      dayNight.update(dt);
+    }
 
     camera.position.set(player.x, player.eyeY, player.z);
     camera.rotation.set(player.pitch, player.yaw, 0);
@@ -397,7 +416,8 @@ async function boot(): Promise<void> {
           `water ${player.inWater ? 1 : 0}\n` +
           `chunks ${worldStats.loadedChunks}  meshes ${meshCounts.opaque}+${meshCounts.transparent}  ` +
           `dirty ${meshStats.dirty}  mesh+ ${meshStats.inFlight}\n` +
-          `seed ${world.seed}  slot ${hotbar.selectedIndex + 1} ${hotbar.selectedName}  ` +
+          `seed ${world.seed}  time ${dayNight.getClock()} (${dayNight.time.toFixed(2)})  ` +
+          `slot ${hotbar.selectedIndex + 1} ${hotbar.selectedName}  ` +
           `edits ${worldStats.edits}`,
       );
     }

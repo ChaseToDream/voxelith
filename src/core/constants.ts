@@ -34,4 +34,8 @@ export const SWIM_UP_SPEED = 4.2;
 export const WATER_GRAVITY = 6;
 export const MAX_SINK_SPEED = 3;
 
+/** 一昼夜的真实秒数；0.25=日出、0.5=正午、0.75=日落、0=午夜。 */
+export const DAY_LENGTH_SECONDS = 600;
+export const DEFAULT_WORLD_TIME = 0.35;
+
 export const MAX_DELTA = 0.05;
