@@ -1,5 +1,7 @@
 import type { Inventory, ItemStack } from '../core/inventory';
+import { formatEnchantments } from '../core/enchantments';
 import { getItemDef } from '../core/items';
+import { tileIconUrl } from '../render/proceduralTiles';
 
 export interface HotbarOptions {
   /** 背包打开时返回 false，屏蔽数字键与滚轮选槽。 */
@@ -75,7 +77,7 @@ export class Hotbar {
       const def = stack ? getItemDef(stack.itemId) : undefined;
       if (stack && def) {
         const image = document.createElement('img');
-        image.src = `/assets/kenney/tiles/${def.tile}.png`;
+        image.src = tileIconUrl(def.tile);
         image.alt = def.name;
         image.draggable = false;
         slotEl.appendChild(image);
@@ -85,7 +87,22 @@ export class Hotbar {
         count.textContent = String(stack.count);
         slotEl.appendChild(count);
 
-        slotEl.title = `${def.name} ×${stack.count}`;
+        if (stack.durability !== undefined && def.maxDurability) {
+          const bar = document.createElement('div');
+          bar.className = 'durability-bar';
+          const fill = document.createElement('i');
+          fill.style.width = `${Math.max(0, Math.min(1, stack.durability / def.maxDurability)) * 100}%`;
+          if (stack.durability / def.maxDurability < 0.25) fill.classList.add('low');
+          bar.appendChild(fill);
+          slotEl.appendChild(bar);
+        }
+
+        const enchantments = formatEnchantments(stack.enchantments);
+        const durabilityText =
+          stack.durability !== undefined && def.maxDurability
+            ? ` · 耐久 ${stack.durability}/${def.maxDurability}`
+            : '';
+        slotEl.title = `${def.name}${stack.count > 1 ? ` ×${stack.count}` : ''}${durabilityText}${enchantments ? ` · ${enchantments}` : ''}`;
       } else {
         slotEl.title = '空槽';
       }

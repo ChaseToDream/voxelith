@@ -1,5 +1,8 @@
 import { isSolid } from './blocks';
 import { MAX_DELTA } from './constants';
+import type { Enchantments } from './enchantments';
+import { sanitizeItemStack } from './inventory';
+import type { ItemStack } from './inventory';
 import { getItemDef } from './items';
 
 export const MAX_DROPS = 128;
@@ -10,6 +13,8 @@ export const DROP_PICKUP_RADIUS = 0.8;
 export const DROP_MAGNET_RADIUS = 2.6;
 export const DROP_MAGNET_SPEED = 8;
 export const DROP_MERGE_RADIUS = 0.9;
+/** 未被拾取的掉落物在 5 分钟后消失。 */
+export const DROP_DESPAWN_SECONDS = 300;
 
 const GRAVITY = 22;
 const MAX_FALL_SPEED = 18;
@@ -26,12 +31,14 @@ export interface Drop {
   vx: number;
   vy: number;
   vz: number;
-  /** 存在时长（秒），用于拾取延迟与浮动动画。 */
+  /** 存在时长（秒），用于拾取延迟、浮动动画与消失。 */
   age: number;
   /** 动画相位，避免所有掉落同步浮动。 */
   phase: number;
   /** 被玩家吸附后忽略重力与地形碰撞，直飞玩家。 */
   magnetized: boolean;
+  durability?: number;
+  enchantments?: Enchantments;
 }
 
 export interface DropVelocity {
@@ -53,6 +60,9 @@ export interface DropPlayer {
 /** 把物品放入背包，返回放不下的剩余数量。 */
 export type DropCollector = (itemId: number, count: number) => number;
 
+/** 拾取带耐久/附魔的堆；返回放不下的数量。 */
+export type DropStackCollector = (stack: ItemStack) => number;
+
 /** 背包是否还能放入该物品；用于避免满包时掉落物吸附后悬停。 */
 export type DropSpaceCheck = (itemId: number) => boolean;
 
@@ -62,6 +72,8 @@ export interface SerializedDrop {
   x: number;
   y: number;
   z: number;
+  durability?: number;
+  enchantments?: Enchantments;
 }
 
 export interface DropSystemOptions {
@@ -82,14 +94,10 @@ export function sanitizeDrops(value: unknown, maxDrops = MAX_DROPS): SerializedD
     if (result.length >= maxDrops) break;
     if (typeof entry !== 'object' || entry === null) continue;
 
+    const stack = sanitizeItemStack(entry);
+    if (!stack) continue;
+
     const record = entry as Record<string, unknown>;
-    if (!Number.isInteger(record.itemId) || !Number.isInteger(record.count)) continue;
-
-    const itemId = record.itemId as number;
-    const count = record.count as number;
-    const def = getItemDef(itemId);
-    if (!def || count < 1 || count > def.maxStack) continue;
-
     const x = record.x;
     const y = record.y;
     const z = record.z;
@@ -104,7 +112,15 @@ export function sanitizeDrops(value: unknown, maxDrops = MAX_DROPS): SerializedD
       continue;
     }
 
-    result.push({ itemId, count, x, y, z });
+    result.push({
+      itemId: stack.itemId,
+      count: stack.count,
+      x,
+      y,
+      z,
+      durability: stack.durability,
+      enchantments: stack.enchantments,
+    });
   }
   return result;
 }
@@ -171,6 +187,44 @@ export class DropSystem {
     return drop;
   }
 
+  /** 掉落一个可能带耐久/附魔的堆（死亡掉落、工具拾取）。 */
+  spawnStack(
+    stack: ItemStack,
+    x: number,
+    y: number,
+    z: number,
+    velocity: DropVelocity = { vx: 0, vy: 0, vz: 0 },
+  ): Drop | null {
+    const clean = sanitizeItemStack(stack);
+    if (!clean) return null;
+    if (clean.durability === undefined && !clean.enchantments) {
+      return this.spawn(clean.itemId, clean.count, x, y, z, velocity);
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+
+    if (this.drops.length >= this.maxDrops) this.drops.shift();
+
+    const drop: Drop = {
+      id: this.nextId,
+      itemId: clean.itemId,
+      count: clean.count,
+      x,
+      y,
+      z,
+      vx: velocity.vx,
+      vy: velocity.vy,
+      vz: velocity.vz,
+      age: 0,
+      phase: Math.random() * Math.PI * 2,
+      magnetized: false,
+      durability: clean.durability,
+      enchantments: clean.enchantments,
+    };
+    this.nextId += 1;
+    this.drops.push(drop);
+    return drop;
+  }
+
   /** 破坏方块时调用：方块 ID 即物品 ID，水/基岩等无物品定义时返回 null。 */
   spawnFromBlock(blockId: number, x: number, y: number, z: number): Drop | null {
     return this.spawn(blockId, 1, x + 0.5, y + 0.5, z + 0.5, {
@@ -186,6 +240,7 @@ export class DropSystem {
     player: DropPlayer,
     collect?: DropCollector,
     canCollect?: DropSpaceCheck,
+    collectStack?: DropStackCollector,
   ): number {
     if (!(dt > 0)) return 0;
 
@@ -194,6 +249,24 @@ export class DropSystem {
     let picked = 0;
 
     const take = (drop: Drop, index: number): void => {
+      if (drop.durability !== undefined || drop.enchantments) {
+        if (!collectStack) return;
+        const remaining = collectStack({
+          itemId: drop.itemId,
+          count: drop.count,
+          durability: drop.durability,
+          enchantments: drop.enchantments,
+        });
+        if (remaining >= drop.count) {
+          drop.magnetized = false;
+          return;
+        }
+        picked += drop.count - remaining;
+        drop.count = remaining;
+        if (drop.count <= 0) this.drops.splice(index, 1);
+        return;
+      }
+
       if (!collect) return;
       const before = drop.count;
       const remaining = Math.max(0, Math.min(before, collect(drop.itemId, before)));
@@ -211,6 +284,11 @@ export class DropSystem {
     for (let index = this.drops.length - 1; index >= 0; index -= 1) {
       const drop = this.drops[index];
       drop.age += step;
+
+      if (!drop.magnetized && drop.age >= DROP_DESPAWN_SECONDS) {
+        this.drops.splice(index, 1);
+        continue;
+      }
 
       if (!collect || drop.age < this.pickupDelay) {
         drop.magnetized = false;
@@ -279,6 +357,8 @@ export class DropSystem {
       x: drop.x,
       y: drop.y,
       z: drop.z,
+      durability: drop.durability,
+      enchantments: drop.enchantments,
     }));
   }
 
@@ -286,7 +366,17 @@ export class DropSystem {
   restoreDrops(value: unknown): void {
     this.clear();
     for (const saved of sanitizeDrops(value, this.maxDrops)) {
-      this.spawn(saved.itemId, saved.count, saved.x, saved.y, saved.z);
+      this.spawnStack(
+        {
+          itemId: saved.itemId,
+          count: saved.count,
+          durability: saved.durability,
+          enchantments: saved.enchantments,
+        },
+        saved.x,
+        saved.y,
+        saved.z,
+      );
     }
   }
 
@@ -307,6 +397,7 @@ export class DropSystem {
     const radiusSq = this.mergeRadius * this.mergeRadius;
     for (const drop of this.drops) {
       if (drop.itemId !== itemId) continue;
+      if (drop.durability !== undefined || drop.enchantments) continue;
       if (drop.count + amount > def.maxStack) continue;
       const dx = drop.x - x;
       const dy = drop.y - y;

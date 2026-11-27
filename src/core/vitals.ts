@@ -18,7 +18,7 @@ const HURT_INVULNERABLE = 0.5;
 /** 每点护甲抵消 4% 伤害，20 点上限即 80%。 */
 const ARMOR_REDUCTION = 0.04;
 
-export type DamageSource = 'fall' | 'drown' | 'starve' | 'generic';
+export type DamageSource = 'fall' | 'drown' | 'starve' | 'mob' | 'generic';
 
 export interface SerializedVitals {
   health: number;

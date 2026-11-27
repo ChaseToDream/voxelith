@@ -125,10 +125,70 @@ export function generateChunkData(cx: number, cz: number, seed: number): Uint8Ar
     }
   }
 
+  generateOres(data, cx, cz, seed);
+
   const trees = collectTrees(cx, cz, seed);
   for (const tree of trees) {
     placeTree(data, cx, cz, tree);
   }
 
   return data;
+}
+
+interface OreSpec {
+  blockId: number;
+  attempts: number;
+  minY: number;
+  maxY: number;
+  size: number;
+}
+
+const ORES: readonly OreSpec[] = [
+  { blockId: Block.COAL_ORE, attempts: 12, minY: 6, maxY: 42, size: 8 },
+  { blockId: Block.IRON_ORE, attempts: 9, minY: 4, maxY: 34, size: 6 },
+  { blockId: Block.GOLD_ORE, attempts: 2, minY: 3, maxY: 22, size: 4 },
+  { blockId: Block.DIAMOND_ORE, attempts: 1, minY: 2, maxY: 15, size: 4 },
+  { blockId: Block.REDSTONE_ORE, attempts: 3, minY: 2, maxY: 16, size: 5 },
+  { blockId: Block.LAPIS_ORE, attempts: 2, minY: 4, maxY: 24, size: 4 },
+];
+
+/** 每个区块独立生成矿脉；只在石头中替换，避免破坏地表与水体。 */
+function generateOres(data: Uint8Array, cx: number, cz: number, seed: number): void {
+  const random = mulberry32(hash2(cx, cz, seed ^ 0x2f6e2b1) >>> 0);
+
+  for (const ore of ORES) {
+    for (let attempt = 0; attempt < ore.attempts; attempt += 1) {
+      let x = Math.floor(random() * CHUNK_X);
+      let z = Math.floor(random() * CHUNK_Z);
+      const span = Math.max(1, ore.maxY - ore.minY);
+      let y = ore.minY + Math.floor(random() * span);
+      const count = 3 + Math.floor(random() * ore.size);
+
+      for (let step = 0; step < count; step += 1) {
+        if (x >= 0 && x < CHUNK_X && z >= 0 && z < CHUNK_Z && y > 0 && y < CHUNK_Y) {
+          const index = blockIndex(x, y, z);
+          if (data[index] === Block.STONE) data[index] = ore.blockId;
+        }
+
+        const direction = Math.floor(random() * 6);
+        if (direction === 0) x += 1;
+        else if (direction === 1) x -= 1;
+        else if (direction === 2) y += 1;
+        else if (direction === 3) y -= 1;
+        else if (direction === 4) z += 1;
+        else z -= 1;
+      }
+    }
+  }
+}
+
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }

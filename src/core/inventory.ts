@@ -1,9 +1,15 @@
-import { Block } from './blocks';
+﻿import { Block } from './blocks';
+import { sanitizeEnchantments } from './enchantments';
+import type { Enchantments } from './enchantments';
 import { ARMOR_SLOTS, getItemDef, Item } from './items';
 
 export interface ItemStack {
   itemId: number;
   count: number;
+  /** 剩余耐久；工具/护甲专用。 */
+  durability?: number;
+  /** 附魔等级表。 */
+  enchantments?: Enchantments;
 }
 
 export type SlotArea = 'main' | 'hotbar';
@@ -19,7 +25,34 @@ export interface SerializedInventory {
 export const MAIN_SIZE = 27;
 export const HOTBAR_SIZE = 9;
 
-function sanitizeStack(value: unknown): ItemStack | null {
+/** 创建带默认耐久的物品堆；工具/护甲 count 固定为 1。 */
+export function createItemStack(itemId: number, count = 1): ItemStack | null {
+  const def = getItemDef(itemId);
+  if (!def) return null;
+  const amount = Math.min(Math.trunc(count), def.maxStack);
+  if (amount <= 0) return null;
+  const stack: ItemStack = { itemId, count: amount };
+  if (def.maxDurability) stack.durability = def.maxDurability;
+  return stack;
+}
+
+/** 两个堆是否可合并：同物品、无耐久/附魔差异、且未达堆叠上限。 */
+export function canMergeStacks(a: ItemStack, b: ItemStack): boolean {
+  if (a.itemId !== b.itemId) return false;
+  if (a.durability !== undefined || b.durability !== undefined) return false;
+  if (a.enchantments || b.enchantments) return false;
+  const def = getItemDef(a.itemId);
+  return !!def && a.count + b.count <= def.maxStack;
+}
+
+function copyStack(stack: ItemStack): ItemStack {
+  const copy: ItemStack = { itemId: stack.itemId, count: stack.count };
+  if (stack.durability !== undefined) copy.durability = stack.durability;
+  if (stack.enchantments) copy.enchantments = { ...stack.enchantments };
+  return copy;
+}
+
+export function sanitizeItemStack(value: unknown): ItemStack | null {
   if (typeof value !== 'object' || value === null) return null;
   const record = value as Record<string, unknown>;
   if (!Number.isInteger(record.itemId)) return null;
@@ -30,7 +63,23 @@ function sanitizeStack(value: unknown): ItemStack | null {
   const def = getItemDef(itemId);
   if (!def) return null;
   if (count < 1 || count > def.maxStack) return null;
-  return { itemId, count };
+
+  const stack: ItemStack = { itemId, count };
+
+  if (def.maxDurability) {
+    if (count !== 1) return null;
+    const raw = record.durability;
+    const durability = Number.isInteger(raw)
+      ? (raw as number)
+      : def.maxDurability;
+    if (durability <= 0) return null;
+    stack.durability = Math.min(def.maxDurability, durability);
+  }
+
+  const enchantments = sanitizeEnchantments(record.enchantments);
+  if (enchantments && def.enchantable) stack.enchantments = enchantments;
+
+  return stack;
 }
 
 export function sanitizeSlots(value: unknown, size: number): Array<ItemStack | null> {
@@ -38,7 +87,7 @@ export function sanitizeSlots(value: unknown, size: number): Array<ItemStack | n
   if (!Array.isArray(value)) return slots;
   const limit = Math.min(size, value.length);
   for (let index = 0; index < limit; index += 1) {
-    slots[index] = sanitizeStack(value[index]);
+    slots[index] = sanitizeItemStack(value[index]);
   }
   return slots;
 }
@@ -77,8 +126,18 @@ export class Inventory {
   ).fill(null);
   selected = 0;
 
-  /** 起步背包：快捷栏 9 种方块各 64，主背包额外 8 种建筑方块与苹果。 */
-  static createStarter(selected = 0): Inventory {
+  /** 新世界空手开局。 */
+  static createEmpty(selected = 0): Inventory {
+    const inventory = new Inventory();
+    inventory.selected =
+      Number.isInteger(selected) && selected >= 0 && selected < HOTBAR_SIZE
+        ? selected
+        : 0;
+    return inventory;
+  }
+
+  /** 旧 v1 存档迁移用：保留原来的“每种方块 64 个”起步包。 */
+  static createLegacyStarter(selected = 0): Inventory {
     const inventory = new Inventory();
 
     inventory.hotbar.forEach((_, index) => {
@@ -126,7 +185,7 @@ export class Inventory {
       return true;
     }
 
-    const clean = sanitizeStack(stack);
+    const clean = sanitizeItemStack(stack);
     if (!clean) return false;
     const def = getItemDef(clean.itemId);
     if (def?.armorSlot !== ARMOR_SLOTS[index]) return false;
@@ -134,13 +193,15 @@ export class Inventory {
     return true;
   }
 
-  /** 已装备护甲提供的总护甲点数。 */
+  /** 已装备护甲提供的总护甲点数（含保护附魔）。 */
   getArmorPoints(): number {
     let points = 0;
     for (let index = 0; index < this.armor.length; index += 1) {
       const stack = this.armor[index];
       const def = stack ? getItemDef(stack.itemId) : undefined;
-      if (def?.armorSlot === ARMOR_SLOTS[index]) points += def.armorPoints ?? 0;
+      if (def?.armorSlot === ARMOR_SLOTS[index]) {
+        points += (def.armorPoints ?? 0) + (stack?.enchantments?.protection ?? 0);
+      }
     }
     return points;
   }
@@ -158,7 +219,7 @@ export class Inventory {
       return true;
     }
 
-    const clean = sanitizeStack(stack);
+    const clean = sanitizeItemStack(stack);
     if (!clean) return false;
     slots[index] = clean;
     return true;
@@ -178,6 +239,7 @@ export class Inventory {
       for (const stack of slots) {
         if (remaining <= 0) return 0;
         if (!stack || stack.itemId !== itemId) continue;
+        if (stack.durability !== undefined || stack.enchantments) continue;
         const space = def.maxStack - stack.count;
         if (space <= 0) continue;
         const moved = Math.min(space, remaining);
@@ -188,12 +250,37 @@ export class Inventory {
       for (let index = 0; index < slots.length && remaining > 0; index += 1) {
         if (slots[index]) continue;
         const moved = Math.min(def.maxStack, remaining);
-        slots[index] = { itemId, count: moved };
+        const stack = createItemStack(itemId, moved);
+        if (!stack) return remaining;
+        slots[index] = stack;
         remaining -= moved;
       }
     }
 
     return remaining;
+  }
+
+  /** 放入一个带耐久/附魔的堆；工具与护甲占用一个空槽。返回放不下的数量。 */
+  addStack(stack: ItemStack): number {
+    const clean = sanitizeItemStack(stack);
+    if (!clean) return stack.count;
+
+    const def = getItemDef(clean.itemId);
+    if (!def) return clean.count;
+
+    if (def.maxDurability) {
+      for (const area of ['hotbar', 'main'] as const) {
+        const slots = this.slots(area);
+        for (let index = 0; index < slots.length; index += 1) {
+          if (slots[index]) continue;
+          slots[index] = clean;
+          return 0;
+        }
+      }
+      return clean.count;
+    }
+
+    return this.add(clean.itemId, clean.count);
   }
 
   consumeSelected(count = 1): boolean {
@@ -206,6 +293,33 @@ export class Inventory {
     return true;
   }
 
+  /** 统计背包（快捷栏 + 主背包）中某物品的总数量。 */
+  countItem(itemId: number): number {
+    let total = 0;
+    for (const stack of this.hotbar) if (stack?.itemId === itemId) total += stack.count;
+    for (const stack of this.main) if (stack?.itemId === itemId) total += stack.count;
+    return total;
+  }
+
+  /** 从背包扣除物品；数量不足时不修改并返回 false。 */
+  removeItem(itemId: number, count: number): boolean {
+    if (!Number.isInteger(count) || count <= 0) return false;
+    if (this.countItem(itemId) < count) return false;
+
+    let remaining = count;
+    for (const slots of [this.hotbar, this.main]) {
+      for (let index = 0; index < slots.length && remaining > 0; index += 1) {
+        const stack = slots[index];
+        if (!stack || stack.itemId !== itemId) continue;
+        const taken = Math.min(stack.count, remaining);
+        stack.count -= taken;
+        remaining -= taken;
+        if (stack.count <= 0) slots[index] = null;
+      }
+    }
+    return remaining === 0;
+  }
+
   /** 是否还能放入指定物品（至少 count 个）。 */
   hasSpaceFor(itemId: number, count = 1): boolean {
     const def = getItemDef(itemId);
@@ -213,17 +327,17 @@ export class Inventory {
 
     let space = 0;
     for (const stack of this.hotbar) {
-      space += stack ? (stack.itemId === itemId ? def.maxStack - stack.count : 0) : def.maxStack;
+      space += stack ? (stack.itemId === itemId && stack.durability === undefined && !stack.enchantments ? def.maxStack - stack.count : 0) : def.maxStack;
       if (space >= count) return true;
     }
     for (const stack of this.main) {
-      space += stack ? (stack.itemId === itemId ? def.maxStack - stack.count : 0) : def.maxStack;
+      space += stack ? (stack.itemId === itemId && stack.durability === undefined && !stack.enchantments ? def.maxStack - stack.count : 0) : def.maxStack;
       if (space >= count) return true;
     }
     return space >= count;
   }
 
-  /** 整组移动；同物品优先合并到上限，异物品交换。 */
+  /** 整组移动；可合并时合并，否则交换（同物品不同耐久也会交换）。 */
   moveStack(
     fromArea: SlotArea,
     fromIndex: number,
@@ -248,13 +362,9 @@ export class Inventory {
       return true;
     }
 
-    if (target.itemId === source.itemId) {
-      const def = getItemDef(source.itemId);
-      if (!def) return false;
-      const space = def.maxStack - target.count;
-      if (space <= 0) return false;
-
-      const moved = Math.min(space, source.count);
+    if (canMergeStacks(source, target)) {
+      const moved = Math.min(target.count + source.count, getItemDef(source.itemId)?.maxStack ?? target.count) - target.count;
+      if (moved <= 0) return false;
       target.count += moved;
       source.count -= moved;
       if (source.count <= 0) fromSlots[fromIndex] = null;
@@ -279,14 +389,17 @@ export class Inventory {
 
     const targetSlots = fromArea === 'main' ? this.hotbar : this.main;
 
-    for (const stack of targetSlots) {
-      if (source.count <= 0) break;
-      if (!stack || stack.itemId !== source.itemId) continue;
-      const space = def.maxStack - stack.count;
-      if (space <= 0) continue;
-      const moved = Math.min(space, source.count);
-      stack.count += moved;
-      source.count -= moved;
+    if (source.durability === undefined && !source.enchantments) {
+      for (const stack of targetSlots) {
+        if (source.count <= 0) break;
+        if (!stack || stack.itemId !== source.itemId) continue;
+        if (stack.durability !== undefined || stack.enchantments) continue;
+        const space = def.maxStack - stack.count;
+        if (space <= 0) continue;
+        const moved = Math.min(space, source.count);
+        stack.count += moved;
+        source.count -= moved;
+      }
     }
 
     if (source.count <= 0) {
@@ -304,11 +417,37 @@ export class Inventory {
     return false;
   }
 
+  /** 扣减工具/护甲耐久；返回是否损坏。 */
+  damageTool(area: SlotArea, index: number, amount = 1): boolean {
+    const slots = this.slots(area);
+    const stack = slots[index];
+    if (!stack || stack.durability === undefined || amount <= 0) return false;
+
+    const unbreaking = stack.enchantments?.unbreaking ?? 0;
+    if (unbreaking > 0 && Math.random() < unbreaking / (unbreaking + 1)) return false;
+
+    stack.durability -= amount;
+    if (stack.durability <= 0) {
+      slots[index] = null;
+      return true;
+    }
+    return false;
+  }
+
+  damageSelectedTool(amount = 1): boolean {
+    return this.damageTool('hotbar', this.selected, amount);
+  }
+
+  /** 死亡/重置时清空所有物品（含护甲）。 */
+  clearItems(): void {
+    this.main.fill(null);
+    this.hotbar.fill(null);
+    this.armor.fill(null);
+  }
+
   serialize(): SerializedInventory {
     const clone = (slots: Array<ItemStack | null>): Array<ItemStack | null> =>
-      slots.map((stack) =>
-        stack ? { itemId: stack.itemId, count: stack.count } : null,
-      );
+      slots.map((stack) => (stack ? copyStack(stack) : null));
 
     return {
       selected: this.selected,

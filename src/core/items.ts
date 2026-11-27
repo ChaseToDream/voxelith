@@ -1,5 +1,9 @@
 import { Block, getBlockDef } from './blocks';
+import type { ToolType } from './blocks';
+import { Item } from './itemIds';
 import type { TileName } from './tiles';
+
+export { Item };
 
 export type ArmorSlot = 'head' | 'chest' | 'legs' | 'feet';
 
@@ -17,6 +21,18 @@ export interface FoodValue {
   hunger: number;
   /** 恢复的饱和度。 */
   saturation: number;
+  /** 立即恢复的生命值，例如金苹果。 */
+  heal?: number;
+}
+
+export interface ToolInfo {
+  type: ToolType;
+  /** 1=木，2=石，3=铁，4=钻石。 */
+  tier: number;
+  /** 匹配方块时的挖掘速度倍率。 */
+  speed: number;
+  durability: number;
+  attackDamage: number;
 }
 
 export interface ItemDef {
@@ -35,23 +51,15 @@ export interface ItemDef {
   food?: FoodValue;
   /** 图标带透明背景，掉落物材质需要开启透明。 */
   alphaTexture?: boolean;
+  /** 工具属性；挖掘速度、耐久与攻击伤害。 */
+  tool?: ToolInfo;
+  /** 最大耐久；工具与护甲使用。 */
+  maxDurability?: number;
+  /** 可被附魔台附魔。 */
+  enchantable?: boolean;
 }
 
 export const MAX_STACK = 64;
-
-/** 非方块物品 ID 从 100 开始。 */
-export const Item = {
-  STICK: 100,
-  APPLE: 101,
-  WOOD_HELMET: 102,
-  WOOD_CHESTPLATE: 103,
-  WOOD_LEGGINGS: 104,
-  WOOD_BOOTS: 105,
-  STONE_HELMET: 106,
-  STONE_CHESTPLATE: 107,
-  STONE_LEGGINGS: 108,
-  STONE_BOOTS: 109,
-} as const;
 
 /** 可物品化的方块：AIR 与 BEDROCK 不建物品。 */
 const ITEM_BLOCK_IDS: readonly number[] = [
@@ -69,6 +77,14 @@ const ITEM_BLOCK_IDS: readonly number[] = [
   Block.WORKBENCH,
   Block.STONE_BRICK,
   Block.CHEST,
+  Block.COAL_ORE,
+  Block.IRON_ORE,
+  Block.GOLD_ORE,
+  Block.DIAMOND_ORE,
+  Block.REDSTONE_ORE,
+  Block.LAPIS_ORE,
+  Block.FURNACE,
+  Block.ENCHANTING_TABLE,
 ];
 
 const TILE_OVERRIDES: Readonly<Record<number, TileName>> = {
@@ -76,12 +92,156 @@ const TILE_OVERRIDES: Readonly<Record<number, TileName>> = {
   [Block.LOG]: 'trunk_side',
 };
 
+const MATERIALS = [
+  {
+    tier: 1,
+    label: '木',
+    tile: 'wood',
+    speed: 2,
+    durability: 59,
+    attack: [2, 3, 2.5, 4],
+    ids: [Item.WOOD_PICKAXE, Item.WOOD_AXE, Item.WOOD_SHOVEL, Item.WOOD_SWORD],
+  },
+  {
+    tier: 2,
+    label: '石',
+    tile: 'stone',
+    speed: 4,
+    durability: 131,
+    attack: [3, 4, 3.5, 5],
+    ids: [Item.STONE_PICKAXE, Item.STONE_AXE, Item.STONE_SHOVEL, Item.STONE_SWORD],
+  },
+  {
+    tier: 3,
+    label: '铁',
+    tile: 'iron',
+    speed: 6,
+    durability: 250,
+    attack: [4, 5, 4.5, 6],
+    ids: [Item.IRON_PICKAXE, Item.IRON_AXE, Item.IRON_SHOVEL, Item.IRON_SWORD],
+  },
+  {
+    tier: 4,
+    label: '钻石',
+    tile: 'diamond',
+    speed: 8,
+    durability: 1561,
+    attack: [5, 6, 5.5, 7],
+    ids: [
+      Item.DIAMOND_PICKAXE,
+      Item.DIAMOND_AXE,
+      Item.DIAMOND_SHOVEL,
+      Item.DIAMOND_SWORD,
+    ],
+  },
+] as const;
+
+const TOOL_TYPES: readonly ToolType[] = ['pickaxe', 'axe', 'shovel', 'sword'];
+const TOOL_LABELS: Readonly<Record<ToolType, string>> = {
+  pickaxe: '镐',
+  axe: '斧',
+  shovel: '锹',
+  sword: '剑',
+};
+
+const TOOL_DEFS: ItemDef[] = [];
+for (const material of MATERIALS) {
+  for (let index = 0; index < TOOL_TYPES.length; index += 1) {
+    const type = TOOL_TYPES[index];
+    TOOL_DEFS.push({
+      id: material.ids[index],
+      name: `${material.label}${TOOL_LABELS[type]}`,
+      tile: `${material.tile}_${type}` as TileName,
+      maxStack: 1,
+      maxDurability: material.durability,
+      alphaTexture: true,
+      enchantable: true,
+      tool: {
+        type,
+        tier: material.tier,
+        speed: material.speed,
+        durability: material.durability,
+        attackDamage: material.attack[index],
+      },
+    });
+  }
+}
+
+const ARMOR_MATERIALS = [
+  {
+    label: '木',
+    tile: 'wood',
+    points: [1, 3, 2, 1],
+    durability: [55, 80, 75, 65],
+    ids: [
+      Item.WOOD_HELMET,
+      Item.WOOD_CHESTPLATE,
+      Item.WOOD_LEGGINGS,
+      Item.WOOD_BOOTS,
+    ],
+  },
+  {
+    label: '石',
+    tile: 'stone',
+    points: [1, 4, 3, 1],
+    durability: [77, 112, 105, 91],
+    ids: [
+      Item.STONE_HELMET,
+      Item.STONE_CHESTPLATE,
+      Item.STONE_LEGGINGS,
+      Item.STONE_BOOTS,
+    ],
+  },
+  {
+    label: '铁',
+    tile: 'iron',
+    points: [2, 6, 5, 2],
+    durability: [165, 240, 225, 195],
+    ids: [
+      Item.IRON_HELMET,
+      Item.IRON_CHESTPLATE,
+      Item.IRON_LEGGINGS,
+      Item.IRON_BOOTS,
+    ],
+  },
+  {
+    label: '钻石',
+    tile: 'diamond',
+    points: [3, 8, 6, 3],
+    durability: [363, 528, 495, 429],
+    ids: [
+      Item.DIAMOND_HELMET,
+      Item.DIAMOND_CHESTPLATE,
+      Item.DIAMOND_LEGGINGS,
+      Item.DIAMOND_BOOTS,
+    ],
+  },
+] as const;
+
+const ARMOR_DEFS: ItemDef[] = [];
+for (const material of ARMOR_MATERIALS) {
+  for (let index = 0; index < ARMOR_SLOTS.length; index += 1) {
+    ARMOR_DEFS.push({
+      id: material.ids[index],
+      name: `${material.label}${ARMOR_SLOT_NAMES[ARMOR_SLOTS[index]]}`,
+      tile: `${material.tile}_${ARMOR_SLOTS[index] === 'head' ? 'helmet' : ARMOR_SLOTS[index] === 'chest' ? 'chestplate' : ARMOR_SLOTS[index] === 'legs' ? 'leggings' : 'boots'}` as TileName,
+      maxStack: 1,
+      maxDurability: material.durability[index],
+      armorSlot: ARMOR_SLOTS[index],
+      armorPoints: material.points[index],
+      alphaTexture: true,
+      enchantable: true,
+    });
+  }
+}
+
 const NON_BLOCK_DEFS: readonly ItemDef[] = [
   {
     id: Item.STICK,
     name: '木棍',
-    tile: 'trunk_side',
+    tile: 'stick',
     maxStack: MAX_STACK,
+    alphaTexture: true,
   },
   {
     id: Item.APPLE,
@@ -92,77 +252,102 @@ const NON_BLOCK_DEFS: readonly ItemDef[] = [
     alphaTexture: true,
   },
   {
-    id: Item.WOOD_HELMET,
-    name: '木头盔',
-    tile: 'wood_helmet',
-    maxStack: 1,
-    armorSlot: 'head',
-    armorPoints: 1,
+    id: Item.GOLDEN_APPLE,
+    name: '金苹果',
+    tile: 'golden_apple',
+    maxStack: MAX_STACK,
+    food: { hunger: 4, saturation: 9.6, heal: 4 },
     alphaTexture: true,
   },
   {
-    id: Item.WOOD_CHESTPLATE,
-    name: '木胸甲',
-    tile: 'wood_chestplate',
-    maxStack: 1,
-    armorSlot: 'chest',
-    armorPoints: 3,
+    id: Item.RAW_PORKCHOP,
+    name: '生猪排',
+    tile: 'raw_porkchop',
+    maxStack: MAX_STACK,
+    food: { hunger: 3, saturation: 1.8 },
     alphaTexture: true,
   },
   {
-    id: Item.WOOD_LEGGINGS,
-    name: '木护腿',
-    tile: 'wood_leggings',
-    maxStack: 1,
-    armorSlot: 'legs',
-    armorPoints: 2,
+    id: Item.COOKED_PORKCHOP,
+    name: '熟猪排',
+    tile: 'cooked_porkchop',
+    maxStack: MAX_STACK,
+    food: { hunger: 8, saturation: 12.8 },
     alphaTexture: true,
   },
   {
-    id: Item.WOOD_BOOTS,
-    name: '木靴子',
-    tile: 'wood_boots',
-    maxStack: 1,
-    armorSlot: 'feet',
-    armorPoints: 1,
+    id: Item.ROTTEN_FLESH,
+    name: '腐肉',
+    tile: 'rotten_flesh',
+    maxStack: MAX_STACK,
+    food: { hunger: 4, saturation: 0.8 },
     alphaTexture: true,
   },
   {
-    id: Item.STONE_HELMET,
-    name: '石头盔',
-    tile: 'stone_helmet',
-    maxStack: 1,
-    armorSlot: 'head',
-    armorPoints: 2,
+    id: Item.COAL,
+    name: '煤炭',
+    tile: 'coal',
+    maxStack: MAX_STACK,
     alphaTexture: true,
   },
   {
-    id: Item.STONE_CHESTPLATE,
-    name: '石胸甲',
-    tile: 'stone_chestplate',
-    maxStack: 1,
-    armorSlot: 'chest',
-    armorPoints: 6,
+    id: Item.CHARCOAL,
+    name: '木炭',
+    tile: 'charcoal',
+    maxStack: MAX_STACK,
     alphaTexture: true,
   },
   {
-    id: Item.STONE_LEGGINGS,
-    name: '石护腿',
-    tile: 'stone_leggings',
-    maxStack: 1,
-    armorSlot: 'legs',
-    armorPoints: 5,
+    id: Item.RAW_IRON,
+    name: '粗铁',
+    tile: 'raw_iron',
+    maxStack: MAX_STACK,
     alphaTexture: true,
   },
   {
-    id: Item.STONE_BOOTS,
-    name: '石靴子',
-    tile: 'stone_boots',
-    maxStack: 1,
-    armorSlot: 'feet',
-    armorPoints: 2,
+    id: Item.IRON_INGOT,
+    name: '铁锭',
+    tile: 'iron_ingot',
+    maxStack: MAX_STACK,
     alphaTexture: true,
   },
+  {
+    id: Item.RAW_GOLD,
+    name: '粗金',
+    tile: 'raw_gold',
+    maxStack: MAX_STACK,
+    alphaTexture: true,
+  },
+  {
+    id: Item.GOLD_INGOT,
+    name: '金锭',
+    tile: 'gold_ingot',
+    maxStack: MAX_STACK,
+    alphaTexture: true,
+  },
+  {
+    id: Item.DIAMOND,
+    name: '钻石',
+    tile: 'diamond',
+    maxStack: MAX_STACK,
+    alphaTexture: true,
+  },
+  {
+    id: Item.REDSTONE,
+    name: '红石',
+    tile: 'redstone',
+    maxStack: MAX_STACK,
+    alphaTexture: true,
+  },
+  {
+    id: Item.LAPIS_LAZULI,
+    name: '青金石',
+    tile: 'lapis_lazuli',
+    maxStack: MAX_STACK,
+    alphaTexture: true,
+  },
+  ...TOOL_DEFS,
+  ...ARMOR_DEFS,
 ];
 
 const DEFS: readonly ItemDef[] = [

@@ -29,6 +29,8 @@ function wrapTime(time: number): number {
  */
 export class DayNightCycle {
   time: number;
+  /** 当前日照强度 0..1，供刷怪/燃烧等玩法使用。 */
+  daylight = 1;
 
   private readonly sky = new THREE.Color();
   private readonly fog: THREE.Fog;
@@ -85,6 +87,7 @@ export class DayNightCycle {
 
     const daylight = smoothstep(-0.08, 0.28, elevation);
     const twilight = 1 - Math.min(1, Math.abs(elevation) / 0.32);
+    this.daylight = daylight;
 
     this.sky.copy(NIGHT_SKY).lerp(DAY_SKY, daylight);
     this.sky.lerp(TWILIGHT_SKY, twilight * 0.55);

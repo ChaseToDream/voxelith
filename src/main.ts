@@ -1,6 +1,10 @@
-import './styles.css';
+﻿import './styles.css';
 import * as THREE from 'three';
-import { Block, getBlockDef } from './core/blocks';
+import {
+  Block,
+  getBlockDef,
+  getBlockDrop,
+} from './core/blocks';
 import { ChestStore, chestKey } from './core/chests';
 import {
   CHUNK_X,
@@ -11,10 +15,13 @@ import {
   WATER_LEVEL,
 } from './core/constants';
 import { DropSystem } from './core/drops';
+import { FurnaceStore, furnaceKey } from './core/furnaces';
 import { Inventory } from './core/inventory';
 import { MeshScheduler } from './core/meshScheduler';
+import { MobSystem } from './core/mobs';
 import { createSeed, terrainHeight } from './core/noise';
 import { getItemDef, Item } from './core/items';
+import type { ToolInfo } from './core/items';
 import { raycastVoxels } from './core/raycast';
 import type { RaycastHit } from './core/raycast';
 import { clearSave, loadSave, writeSave } from './core/save';
@@ -22,15 +29,20 @@ import { WorkerPool } from './core/workerPool';
 import { fallDamageFor, MAX_FOOD, MAX_HEALTH, Vitals } from './core/vitals';
 import type { DamageSource } from './core/vitals';
 import { World } from './core/world';
+import { XpSystem } from './core/xp';
+import { XpOrbSystem } from './core/xpOrbs';
 import { PlayerControls } from './player/controls';
-import { breakBlock, placeBlock } from './player/interaction';
+import { placeBlock } from './player/interaction';
 import { Player } from './player/player';
 import { buildAtlas } from './render/atlas';
 import { ChunkRenderer } from './render/chunkRenderer';
 import { DropRenderer } from './render/dropRenderer';
+import { MobRenderer } from './render/mobRenderer';
 import { createWorldScene } from './render/scene';
 import { SelectionBox } from './render/selection';
+import { XpOrbRenderer } from './render/xpOrbRenderer';
 import { DebugPanel } from './ui/debug';
+import { EnchantingUI } from './ui/enchanting';
 import { Hotbar } from './ui/hotbar';
 import { InventoryUI } from './ui/inventory';
 import { SurvivalHud } from './ui/survivalHud';
@@ -47,6 +59,10 @@ interface VoxelithDevApi {
   getInventory: () => unknown;
   getVitals: () => unknown;
   damage: (amount: number) => number;
+  getXp: () => unknown;
+  addXp: (amount: number) => number;
+  getMobs: () => unknown;
+  getFurnace: (x: number, y: number, z: number) => unknown;
   giveItem: (itemId: number, count: number) => number;
   getDrops: () => unknown;
   spawnDrop: (itemId: number, count: number, x: number, y: number, z: number) => number | null;
@@ -64,6 +80,7 @@ const DEATH_MESSAGES: Readonly<Record<DamageSource, string>> = {
   fall: '死因：摔落伤害',
   drown: '死因：溺水',
   starve: '死因：饥饿',
+  mob: '死因：被僵尸击杀',
   generic: '死因：未知伤害',
 };
 
@@ -102,7 +119,14 @@ async function boot(): Promise<void> {
   drops.restoreDrops(saved?.drops ?? []);
   const chestStore = new ChestStore();
   chestStore.restore(saved?.chests ?? {});
+  const furnaceStore = new FurnaceStore();
+  furnaceStore.restore(saved?.furnaces ?? {});
+  const xp = new XpSystem();
+  xp.restore(saved?.xp);
+  const xpOrbs = new XpOrbSystem();
   const dropRenderer = new DropRenderer(scene, atlas);
+  const xpOrbRenderer = new XpOrbRenderer(scene);
+  const mobRenderer = new MobRenderer(scene);
 
   const pool = new WorkerPool();
   let scheduler!: MeshScheduler;
@@ -130,6 +154,8 @@ async function boot(): Promise<void> {
       inventory: inventory.serialize(),
       drops: drops.exportDrops(),
       chests: chestStore.serialize(),
+      furnaces: furnaceStore.serialize(),
+      xp: xp.serialize(),
       vitals: vitals.serialize(),
       edits: world.exportEdits(),
     });
@@ -189,14 +215,18 @@ async function boot(): Promise<void> {
   const hintEl = document.querySelector<HTMLElement>('#hint');
   if (!hudEl) throw new Error('#hud not found');
 
-  const inventory = saved ? new Inventory() : Inventory.createStarter();
+  const inventory = saved ? new Inventory() : Inventory.createEmpty();
   if (saved) inventory.deserialize(saved.inventory);
 
   let inventoryOpen = false;
 
   const hotbar = new Hotbar(hudEl, inventory, {
     canSelect: () => !inventoryOpen,
-    onChange: scheduleSave,
+    onChange: () => {
+      resetMining();
+      if (eating) stopEating();
+      scheduleSave();
+    },
   });
 
   const inventoryUI = new InventoryUI(document.body, inventory, {
@@ -204,9 +234,15 @@ async function boot(): Promise<void> {
   });
   inventoryUI.closeRequest = closeInventory;
 
+  const enchanting = new EnchantingUI(document.body, inventory, xp, {
+    onChange: afterInventoryChange,
+  });
+  enchanting.closeRequest = closeInventory;
+
   function afterInventoryChange(): void {
     hotbar.refresh();
     inventoryUI.refresh();
+    enchanting.refresh();
     vitals.setArmor(inventory.getArmorPoints());
     survivalHud.update(vitals);
     scheduleSave();
@@ -224,6 +260,14 @@ async function boot(): Promise<void> {
   let resetTimer: number | null = null;
   let currentHit: RaycastHit | null = null;
   let dead = false;
+  let leftDown = false;
+  let rightDown = false;
+  let attackCooldown = 0;
+  let spawnTimer = 0;
+  let furnaceUiTimer = 0;
+  let mining: { x: number; y: number; z: number; elapsed: number; total: number } | null =
+    null;
+  let eating: { itemId: number; elapsed: number } | null = null;
   /** 重生后等待出生区块生成，避免穿过未加载地形。 */
   let waitingForSpawnChunk = false;
 
@@ -239,9 +283,56 @@ async function boot(): Promise<void> {
   vitals.setArmor(inventory.getArmorPoints());
   survivalHud.update(vitals);
 
+  const actionProgressEl = document.querySelector<HTMLElement>('#action-progress');
+  const actionFillEl = document.querySelector<HTMLElement>('#actionFill');
+  const xpLevelEl = document.querySelector<HTMLElement>('#xp-level');
+  const xpFillEl = document.querySelector<HTMLElement>('#xpFill');
+
+  function updateXpHud(): void {
+    if (xpLevelEl) xpLevelEl.textContent = xp.level > 0 ? `Lv ${xp.level}` : '';
+    if (xpFillEl) xpFillEl.style.width = `${Math.max(0, Math.min(1, xp.progress)) * 100}%`;
+  }
+
+  function showActionProgress(fraction: number, kind: 'mining' | 'eating'): void {
+    if (!actionProgressEl || !actionFillEl) return;
+    actionProgressEl.classList.remove('hidden');
+    actionProgressEl.classList.toggle('eating', kind === 'eating');
+    actionFillEl.style.width = `${Math.max(0, Math.min(1, fraction)) * 100}%`;
+  }
+
+  function hideActionProgress(): void {
+    actionProgressEl?.classList.add('hidden');
+    if (actionFillEl) actionFillEl.style.width = '0%';
+  }
+
+  updateXpHud();
+
+  const mobs = new MobSystem({
+    onDrop: (itemId, count, x, y, z) => {
+      drops.spawn(itemId, count, x, y, z, {
+        vx: (Math.random() - 0.5) * 1.2,
+        vy: 2,
+        vz: (Math.random() - 0.5) * 1.2,
+      });
+    },
+    onXp: (value, x, y, z) => {
+      xpOrbs.spawn(value, x, y, z);
+    },
+    onAttackPlayer: (damage) => {
+      vitals.damage(damage, 'mob');
+      survivalHud.flashHurt();
+    },
+  });
+
   function setPaused(value: boolean): void {
     if (value && dead) return;
     paused = value;
+    if (value) {
+      leftDown = false;
+      rightDown = false;
+      resetMining();
+      if (eating) stopEating();
+    }
     pauseEl?.classList.toggle('hidden', !value);
     if (value) {
       if (pauseSeedEl) {
@@ -271,7 +362,7 @@ async function boot(): Promise<void> {
 
       if (hintEl) {
         hintEl.textContent =
-          '点击画面继续 · WASD 移动 · 空格跳跃 · Shift 疾跑 · F 飞行 · E 背包 · F3 调试信息 · Esc 暂停';
+          '点击画面继续 · 空手撸树 → 木板 → 工作台 → 木镐 · 左键长按挖掘 · 右键放置/进食 · E 背包 · F3 调试 · Esc 暂停';
         hintEl.classList.remove('hidden');
       }
     },
@@ -297,16 +388,44 @@ async function boot(): Promise<void> {
     }
   }
 
+  function dropInventoryOnDeath(): void {
+    const x = player.x;
+    const y = player.y + 1;
+    const z = player.z;
+    const spawn = (stack: NonNullable<(typeof inventory.hotbar)[number]>): void => {
+      drops.spawnStack(stack, x, y, z, {
+        vx: (Math.random() - 0.5) * 2.4,
+        vy: 2.4,
+        vz: (Math.random() - 0.5) * 2.4,
+      });
+    };
+
+    for (const stack of inventory.hotbar) if (stack) spawn(stack);
+    for (const stack of inventory.main) if (stack) spawn(stack);
+    for (const stack of inventory.armor) if (stack) spawn(stack);
+    inventory.clearItems();
+    hotbar.refresh();
+  }
+
   function handleDeath(source: DamageSource): void {
     if (dead) return;
     dead = true;
     waitingForSpawnChunk = false;
-    if (deathCauseEl) deathCauseEl.textContent = DEATH_MESSAGES[source];
+    leftDown = false;
+    rightDown = false;
+    mining = null;
+    eating = null;
+    hideActionProgress();
+    dropInventoryOnDeath();
+    if (deathCauseEl) {
+      deathCauseEl.textContent = `${DEATH_MESSAGES[source]} · 物品已掉落在死亡地点`;
+    }
     deathEl?.classList.remove('hidden');
     hintEl?.classList.add('hidden');
     setPaused(false);
     if (document.pointerLockElement) document.exitPointerLock();
     survivalHud.update(vitals);
+    scheduleSave();
   }
 
   function respawnPlayer(): void {
@@ -328,6 +447,250 @@ async function boot(): Promise<void> {
   }
 
   deathRespawnBtn?.addEventListener('click', respawnPlayer);
+
+  function selectedTool(): ToolInfo | undefined {
+    const stack = inventory.getSelectedStack();
+    return stack ? getItemDef(stack.itemId)?.tool : undefined;
+  }
+
+  function canHarvestBlock(def: ReturnType<typeof getBlockDef>): boolean {
+    const minTier = def.minTier ?? 0;
+    if (minTier === 0) return true;
+    const tool = selectedTool();
+    return !!tool && tool.type === def.tool && tool.tier >= minTier;
+  }
+
+  function miningSpeed(def: ReturnType<typeof getBlockDef>): number {
+    const stack = inventory.getSelectedStack();
+    const tool = stack ? getItemDef(stack.itemId)?.tool : undefined;
+    if (!tool) return 1;
+    if (def.tool && tool.type !== def.tool) return 1;
+    if (tool.tier < (def.minTier ?? 0)) return 1;
+    const efficiency = stack?.enchantments?.efficiency ?? 0;
+    return tool.speed * (1 + efficiency * 0.25);
+  }
+
+  function dropStackAt(stack: NonNullable<(typeof inventory.hotbar)[number]>, x: number, y: number, z: number): void {
+    drops.spawnStack(stack, x, y, z, {
+      vx: (Math.random() - 0.5) * 2,
+      vy: 2.2,
+      vz: (Math.random() - 0.5) * 2,
+    });
+  }
+
+  function breakBlockAt(hit: RaycastHit): void {
+    const def = getBlockDef(hit.blockId);
+    if (!def.breakable) return;
+
+    if (hit.blockId === Block.CHEST) {
+      const contents = chestStore.remove(chestKey(hit.x, hit.y, hit.z));
+      if (contents) {
+        for (const slot of contents) {
+          if (slot) dropStackAt(slot, hit.x + 0.5, hit.y + 0.8, hit.z + 0.5);
+        }
+      }
+    }
+
+    if (hit.blockId === Block.FURNACE) {
+      const state = furnaceStore.remove(furnaceKey(hit.x, hit.y, hit.z));
+      if (state) {
+        for (const slot of [state.input, state.fuel, state.output]) {
+          if (slot) dropStackAt(slot, hit.x + 0.5, hit.y + 0.8, hit.z + 0.5);
+        }
+      }
+    }
+
+    const tool = selectedTool();
+    const harvest = canHarvestBlock(def);
+    world.setBlock(hit.x, hit.y, hit.z, Block.AIR);
+
+    if (harvest) {
+      const drop = getBlockDrop(hit.blockId);
+      if (drop) {
+        drops.spawn(drop.itemId, drop.count, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, {
+          vx: (Math.random() - 0.5) * 1.2,
+          vy: 2.4,
+          vz: (Math.random() - 0.5) * 1.2,
+        });
+      }
+      if (hit.blockId === Block.LEAVES && Math.random() < 0.15) {
+        drops.spawn(Item.APPLE, 1, hit.x + 0.5, hit.y + 0.8, hit.z + 0.5, {
+          vx: (Math.random() - 0.5) * 1.2,
+          vy: 2.2,
+          vz: (Math.random() - 0.5) * 1.2,
+        });
+      }
+      if (def.xp) xpOrbs.spawn(def.xp, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+    }
+
+    if (tool) {
+      inventory.damageSelectedTool(1);
+      afterInventoryChange();
+    } else {
+      scheduleSave();
+    }
+    vitals.addExhaustion(0.02);
+  }
+
+  function resetMining(): void {
+    mining = null;
+    hideActionProgress();
+  }
+
+  function updateMining(dt: number): void {
+    if (!leftDown) {
+      resetMining();
+      return;
+    }
+
+    if (!currentHit) {
+      resetMining();
+      return;
+    }
+
+    const def = getBlockDef(currentHit.blockId);
+    if (!def.breakable || !Number.isFinite(def.hardness)) {
+      resetMining();
+      return;
+    }
+
+    if (
+      !mining ||
+      mining.x !== currentHit.x ||
+      mining.y !== currentHit.y ||
+      mining.z !== currentHit.z
+    ) {
+      const stack = inventory.getSelectedStack();
+      const tool = stack ? getItemDef(stack.itemId)?.tool : undefined;
+      const matching =
+        !!tool &&
+        !!def.tool &&
+        tool.type === def.tool &&
+        tool.tier >= (def.minTier ?? 0);
+      const total = matching
+        ? (def.hardness * 1.5) / Math.max(miningSpeed(def), 0.1)
+        : def.hardness * ((def.minTier ?? 0) > 0 ? 5 : 1.5);
+      mining = {
+        x: currentHit.x,
+        y: currentHit.y,
+        z: currentHit.z,
+        elapsed: 0,
+        total: Math.max(0.05, total),
+      };
+    }
+
+    mining.elapsed += dt;
+    showActionProgress(mining.elapsed / mining.total, 'mining');
+    if (mining.elapsed >= mining.total) {
+      breakBlockAt(currentHit);
+      resetMining();
+    }
+  }
+
+  function startEating(): boolean {
+    const stack = inventory.getSelectedStack();
+    const food = stack ? getItemDef(stack.itemId)?.food : undefined;
+    if (!stack || !food) return false;
+    if (vitals.food >= MAX_FOOD && !food.heal) return false;
+    eating = { itemId: stack.itemId, elapsed: 0 };
+    rightDown = true;
+    return true;
+  }
+
+  function stopEating(): void {
+    eating = null;
+    sparkEatingUi();
+  }
+
+  function sparkEatingUi(): void {
+    if (mining) showActionProgress(mining.elapsed / mining.total, 'mining');
+    else hideActionProgress();
+  }
+
+  function updateEating(dt: number): void {
+    if (!rightDown || !eating) {
+      if (eating) stopEating();
+      return;
+    }
+
+    const stack = inventory.getSelectedStack();
+    if (!stack || stack.itemId !== eating.itemId) {
+      stopEating();
+      return;
+    }
+
+    eating.elapsed += dt;
+    showActionProgress(eating.elapsed / 1.6, 'eating');
+    if (eating.elapsed < 1.6) return;
+
+    const def = getItemDef(stack.itemId);
+    const food = def?.food;
+    if (!food) {
+      stopEating();
+      return;
+    }
+
+    if (food.heal) vitals.heal(food.heal);
+    if (vitals.food < MAX_FOOD) vitals.eat(food.hunger, food.saturation);
+    inventory.consumeSelected(1);
+    afterInventoryChange();
+    survivalHud.update(vitals);
+    scheduleSave();
+    eating = null;
+    rightDown = false;
+    hideActionProgress();
+  }
+
+  function attackMob(): boolean {
+    camera.getWorldDirection(lookDirection);
+    const hit = mobs.raycast(
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+      lookDirection.x,
+      lookDirection.y,
+      lookDirection.z,
+      3.6,
+    );
+    if (!hit) return false;
+    if (currentHit && currentHit.distance < hit.distance) return false;
+    if (attackCooldown > 0) return true;
+
+    attackCooldown = 0.55;
+    const stack = inventory.getSelectedStack();
+    const tool = stack ? getItemDef(stack.itemId)?.tool : undefined;
+    const sharpness = stack?.enchantments?.sharpness ?? 0;
+    const damage = (tool?.attackDamage ?? 1) + sharpness;
+    const dx = hit.mob.x - player.x;
+    const dz = hit.mob.z - player.z;
+    mobs.damage(hit.mob, damage, dx, dz);
+
+    if (tool) {
+      inventory.damageSelectedTool(1);
+      afterInventoryChange();
+    }
+    return true;
+  }
+
+  function openFurnace(hit: RaycastHit): void {
+    if (!ready || paused || inventoryOpen || dead) return;
+    const state = furnaceStore.getOrCreate(furnaceKey(hit.x, hit.y, hit.z));
+    inventoryOpen = true;
+    inventoryUI.openFurnace(state);
+    hudEl?.classList.add('inventory-open');
+    hintEl?.classList.add('hidden');
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  function openEnchanting(hit: RaycastHit): void {
+    if (!ready || paused || inventoryOpen || dead) return;
+    if (hit.blockId !== Block.ENCHANTING_TABLE) return;
+    inventoryOpen = true;
+    enchanting.open();
+    hudEl?.classList.add('inventory-open');
+    hintEl?.classList.add('hidden');
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
 
   function openOverlay(mode: 'inventory' | 'workbench'): void {
     if (!ready || paused || inventoryOpen || dead) return;
@@ -360,6 +723,7 @@ async function boot(): Promise<void> {
     if (!inventoryOpen) return;
     inventoryOpen = false;
     inventoryUI.close();
+    enchanting.close();
     hudEl?.classList.remove('inventory-open');
     requestPointerLock();
   }
@@ -425,64 +789,62 @@ async function boot(): Promise<void> {
     if (!ready || paused || inventoryOpen || dead || !controls.isStarted) return;
 
     if (event.button === 0) {
-      if (currentHit && breakBlock(world, currentHit)) {
-        const hit = currentHit;
-        if (hit.blockId === Block.CHEST) {
-          const contents = chestStore.remove(chestKey(hit.x, hit.y, hit.z));
-          if (contents) {
-            for (const slot of contents) {
-              if (!slot) continue;
-              drops.spawn(slot.itemId, slot.count, hit.x + 0.5, hit.y + 0.8, hit.z + 0.5, {
-                vx: (Math.random() - 0.5) * 1.2,
-                vy: 2.2,
-                vz: (Math.random() - 0.5) * 1.2,
-              });
-            }
-          }
-        }
-        drops.spawnFromBlock(hit.blockId, hit.x, hit.y, hit.z);
-        if (hit.blockId === Block.LEAVES && Math.random() < 0.15) {
-          drops.spawn(Item.APPLE, 1, hit.x + 0.5, hit.y + 0.8, hit.z + 0.5, {
-            vx: (Math.random() - 0.5) * 1.2,
-            vy: 2.2,
-            vz: (Math.random() - 0.5) * 1.2,
-          });
-        }
-        vitals.addExhaustion(0.02);
-        scheduleSave();
+      if (attackMob()) {
+        event.preventDefault();
+        return;
       }
+      leftDown = true;
       event.preventDefault();
-    } else if (event.button === 2) {
-      if (currentHit?.blockId === Block.CHEST) {
-        openChest(currentHit);
-        event.preventDefault();
-        return;
-      }
-      if (currentHit?.blockId === Block.WORKBENCH) {
-        openWorkbench();
-        event.preventDefault();
-        return;
-      }
+      return;
+    }
 
-      const stack = inventory.getSelectedStack();
-      const item = stack ? getItemDef(stack.itemId) : undefined;
-      if (item?.food) {
-        if (vitals.eat(item.food.hunger, item.food.saturation)) {
-          inventory.consumeSelected(1);
-          hotbar.refresh();
-          survivalHud.update(vitals);
-          scheduleSave();
-        }
-        event.preventDefault();
-        return;
-      }
-      if (item?.blockId !== undefined && placeBlock(world, player, currentHit, item.blockId)) {
-        inventory.consumeSelected(1);
-        hotbar.refresh();
-        vitals.addExhaustion(0.02);
-        scheduleSave();
-      }
-      event.preventDefault();
+    if (event.button !== 2) return;
+    rightDown = true;
+    event.preventDefault();
+
+    if (currentHit?.blockId === Block.CHEST) {
+      openChest(currentHit);
+      rightDown = false;
+      return;
+    }
+    if (currentHit?.blockId === Block.WORKBENCH) {
+      openWorkbench();
+      rightDown = false;
+      return;
+    }
+    if (currentHit?.blockId === Block.FURNACE) {
+      openFurnace(currentHit);
+      rightDown = false;
+      return;
+    }
+    if (currentHit?.blockId === Block.ENCHANTING_TABLE) {
+      openEnchanting(currentHit);
+      rightDown = false;
+      return;
+    }
+
+    const stack = inventory.getSelectedStack();
+    const item = stack ? getItemDef(stack.itemId) : undefined;
+    if (item?.food) {
+      if (!startEating()) rightDown = false;
+      return;
+    }
+
+    rightDown = false;
+    if (item?.blockId !== undefined && placeBlock(world, player, currentHit, item.blockId)) {
+      inventory.consumeSelected(1);
+      afterInventoryChange();
+      vitals.addExhaustion(0.02);
+    }
+  });
+
+  document.addEventListener('mouseup', (event) => {
+    if (event.button === 0) {
+      leftDown = false;
+      resetMining();
+    } else if (event.button === 2) {
+      rightDown = false;
+      if (eating) stopEating();
     }
   });
 
@@ -555,6 +917,17 @@ async function boot(): Promise<void> {
           air: vitals.air,
           dead: vitals.dead,
         },
+        xp: { level: xp.level, xp: xp.xp, next: xp.xpToNext, total: xp.total },
+        mobs: mobs.mobs.map((mob) => ({
+          id: mob.id,
+          type: mob.type,
+          x: mob.x,
+          y: mob.y,
+          z: mob.z,
+          health: mob.health,
+          burning: mob.burning,
+        })),
+        furnaces: furnaceStore.size,
         inventoryOpen,
       }),
       getPlayer: () => ({
@@ -587,6 +960,35 @@ async function boot(): Promise<void> {
         dead: vitals.dead,
       }),
       damage: (amount: number) => vitals.damage(amount, 'generic'),
+      getXp: () => ({ level: xp.level, xp: xp.xp, next: xp.xpToNext, total: xp.total }),
+      addXp: (amount: number) => {
+        xp.add(amount);
+        updateXpHud();
+        return xp.level;
+      },
+      getMobs: () =>
+        mobs.mobs.map((mob) => ({
+          id: mob.id,
+          type: mob.type,
+          x: mob.x,
+          y: mob.y,
+          z: mob.z,
+          health: mob.health,
+          burning: mob.burning,
+        })),
+      getFurnace: (x: number, y: number, z: number) => {
+        const state = furnaceStore.get(furnaceKey(x, y, z));
+        return state
+          ? {
+              input: state.input,
+              fuel: state.fuel,
+              output: state.output,
+              burnTime: state.burnTime,
+              burnTotal: state.burnTotal,
+              cookTime: state.cookTime,
+            }
+          : null;
+      },
       giveItem: (itemId: number, count: number) => {
         const remaining = inventory.add(itemId, count);
         afterInventoryChange();
@@ -653,51 +1055,92 @@ async function boot(): Promise<void> {
     scheduler.update(player.x, player.z);
 
     if (!ready) updateLoading();
-    else if (!dead) {
-      if (!paused && !inventoryOpen) {
-        if (waitingForSpawnChunk) {
-          const spawnChunk = world.getChunk(
-            Math.floor(player.x / CHUNK_X),
-            Math.floor(player.z / CHUNK_Z),
-          );
-          if (spawnChunk) {
-            waitingForSpawnChunk = false;
-            player.resolveSpawn(world);
+    else {
+      if (!dead) {
+        if (!paused) {
+          const smeltXp = furnaceStore.tick(dt);
+          if (smeltXp > 0) {
+            xp.add(smeltXp);
+            updateXpHud();
+          }
+          if (inventoryOpen) {
+            furnaceUiTimer += dt;
+            if (furnaceUiTimer >= 0.2) {
+              furnaceUiTimer = 0;
+              inventoryUI.refreshFurnace();
+            }
           }
         }
 
-        if (!waitingForSpawnChunk) {
-          vitals.setArmor(inventory.getArmorPoints());
-
-          const beforeX = player.x;
-          const beforeZ = player.z;
-          player.update(dt, controls.input, world, vitals.food > 6);
-
-          const moved = Math.hypot(player.x - beforeX, player.z - beforeZ);
-          if (!player.fly && moved > 0) {
-            const sprinting = controls.input.sprint && vitals.food > 6;
-            vitals.addExhaustion(moved * (sprinting ? 0.1 : 0.005));
+        if (!paused && !inventoryOpen) {
+          if (waitingForSpawnChunk) {
+            const spawnChunk = world.getChunk(
+              Math.floor(player.x / CHUNK_X),
+              Math.floor(player.z / CHUNK_Z),
+            );
+            if (spawnChunk) {
+              waitingForSpawnChunk = false;
+              player.resolveSpawn(world);
+            }
           }
 
-          const fallDamage = fallDamageFor(player.consumeFallDistance());
-          if (fallDamage > 0) vitals.damage(fallDamage, 'fall');
+          if (!waitingForSpawnChunk) {
+            vitals.setArmor(inventory.getArmorPoints());
 
-          vitals.update(dt, !player.fly && player.isHeadInWater(world));
-          survivalHud.update(vitals);
+            const beforeX = player.x;
+            const beforeZ = player.z;
+            player.update(dt, controls.input, world, vitals.food > 6);
 
-          drops.update(dt, world, player, (itemId, count) => {
-            const remaining = inventory.add(itemId, count);
-            if (remaining !== count) afterInventoryChange();
-            return remaining;
-          }, (itemId) => inventory.hasSpaceFor(itemId, 1));
-        } else {
-          survivalHud.update(vitals);
+            const moved = Math.hypot(player.x - beforeX, player.z - beforeZ);
+            if (!player.fly && moved > 0) {
+              const sprinting = controls.input.sprint && vitals.food > 6;
+              vitals.addExhaustion(moved * (sprinting ? 0.1 : 0.005));
+            }
+
+            const fallDamage = fallDamageFor(player.consumeFallDistance());
+            if (fallDamage > 0) vitals.damage(fallDamage, 'fall');
+
+            vitals.update(dt, !player.fly && player.isHeadInWater(world));
+            survivalHud.update(vitals);
+
+            drops.update(
+              dt,
+              world,
+              player,
+              (itemId, count) => {
+                const remaining = inventory.add(itemId, count);
+                if (remaining !== count) afterInventoryChange();
+                return remaining;
+              },
+              (itemId) => inventory.hasSpaceFor(itemId, 1),
+              (stack) => {
+                const remaining = inventory.addStack(stack);
+                if (remaining !== stack.count) afterInventoryChange();
+                return remaining;
+              },
+            );
+
+            mobs.update(dt, world, player, dayNight.daylight);
+            spawnTimer += dt;
+            if (spawnTimer >= 2.5) {
+              spawnTimer = 0;
+              mobs.trySpawn(world, player, dayNight.daylight);
+            }
+
+            xpOrbs.update(dt, world, player, (value) => {
+              xp.add(value);
+              updateXpHud();
+              scheduleSave();
+            });
+
+            attackCooldown = Math.max(0, attackCooldown - dt);
+          } else {
+            survivalHud.update(vitals);
+          }
         }
+        if (!paused) dayNight.update(dt);
       }
-      if (!paused) dayNight.update(dt);
     }
-
-    dropRenderer.sync(drops.drops);
 
     camera.position.set(player.x, player.eyeY, player.z);
     camera.rotation.set(player.pitch, player.yaw, 0);
@@ -713,6 +1156,22 @@ async function boot(): Promise<void> {
       lookDirection.z,
       MAX_RAY_DISTANCE,
     );
+
+    if (ready && !dead && !paused && !inventoryOpen) {
+      if (leftDown && attackMob()) {
+        resetMining();
+      } else {
+        updateMining(dt);
+      }
+      updateEating(dt);
+    } else {
+      resetMining();
+      if (eating) stopEating();
+    }
+
+    dropRenderer.sync(drops.drops);
+    mobRenderer.sync(mobs.mobs);
+    xpOrbRenderer.sync(xpOrbs.orbs);
     selection.set(ready && !paused && !inventoryOpen && !dead ? currentHit : null);
 
     renderer.render(scene, camera);
@@ -743,6 +1202,7 @@ async function boot(): Promise<void> {
           `空气 ${vitals.air.toFixed(1)}s\n` +
           `指向 ${target}\n` +
           `时间 ${dayNight.getClock()} (${dayNight.time.toFixed(2)}) · 种子 ${world.seed}\n` +
+          `经验 ${xp.level} (${xp.xp}/${xp.xpToNext}) · 生物 ${mobs.mobs.length} · 熔炉 ${furnaceStore.size}\n` +
           `已加载 ${worldStats.loadedChunks} 区块 · 网格 ${meshCounts.opaque}+${meshCounts.transparent} · ` +
           `绘制 ${info.calls} · 三角面 ${info.triangles.toLocaleString()}\n` +
           `掉落 ${drops.drops.length} · 储物箱 ${chestStore.size} · 编辑 ${worldStats.edits} · ` +

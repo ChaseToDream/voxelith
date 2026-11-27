@@ -2,10 +2,12 @@ import { sanitizeChests } from './chests';
 import type { SerializedChests } from './chests';
 import { sanitizeDrops } from './drops';
 import type { SerializedDrop } from './drops';
+import type { SerializedFurnaces } from './furnaces';
 import { Inventory, sanitizeSerializedInventory } from './inventory';
 import type { SerializedInventory } from './inventory';
 import { sanitizeVitals } from './vitals';
 import type { SerializedVitals } from './vitals';
+import type { SerializedXp } from './xp';
 
 export interface SavedPlayer {
   x: number;
@@ -28,6 +30,10 @@ export interface SaveV2 {
   drops: SerializedDrop[];
   /** 储物箱内容，键为 `x,y,z`；旧 v2 缺省为空。 */
   chests: SerializedChests;
+  /** 熔炉状态，键为 `x,y,z`；旧 v2 缺省为空。 */
+  furnaces?: SerializedFurnaces;
+  /** 经验与等级；旧 v2 缺省为 0。 */
+  xp?: SerializedXp;
   /** 生命/饥饿/氧气等生存数值；旧 v2 缺省为满状态。 */
   vitals?: SerializedVitals;
   edits: Record<string, Array<[number, number]>>;
@@ -137,6 +143,8 @@ function normalizeV2(value: SaveV2): SaveV2 {
     inventory: sanitizeSerializedInventory(value.inventory),
     drops: sanitizeDrops(value.drops),
     chests: sanitizeChests(value.chests),
+    furnaces: value.furnaces ?? {},
+    xp: value.xp,
     vitals: sanitizeVitals(value.vitals),
     edits: value.edits,
   };
@@ -156,7 +164,7 @@ export function loadSave(): SaveV2 | null {
     savedAt: rawV1.savedAt,
     player: rawV1.player,
     worldTime: rawV1.worldTime,
-    inventory: Inventory.createStarter(rawV1.hotbar.index).serialize(),
+    inventory: Inventory.createLegacyStarter(rawV1.hotbar.index).serialize(),
     drops: [],
     chests: {},
     edits: rawV1.edits,

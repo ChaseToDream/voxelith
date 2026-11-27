@@ -7,7 +7,7 @@ export interface TileRect {
 
 export const ATLAS_TILE_SIZE = 128;
 export const ATLAS_GUTTER = 2;
-export const ATLAS_GRID = 8;
+export const ATLAS_GRID = 10;
 export const ATLAS_CELL = ATLAS_TILE_SIZE + ATLAS_GUTTER * 2;
 export const ATLAS_SIZE = ATLAS_CELL * ATLAS_GRID;
 

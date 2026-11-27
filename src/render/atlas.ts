@@ -10,6 +10,7 @@ import {
 import type { TileRect } from '../core/atlasLayout';
 import { TILE_NAMES } from '../core/tiles';
 import type { TileName } from '../core/tiles';
+import { drawProceduralTile, PROCEDURAL_TILES } from './proceduralTiles';
 
 export { TILE_NAMES };
 export type { TileName, TileRect };
@@ -24,6 +25,8 @@ const TILE_ALPHA: Partial<Record<TileName, number>> = {
   water: 0.72,
 };
 
+type TileSource = HTMLImageElement | HTMLCanvasElement;
+
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
@@ -33,13 +36,25 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
+function createProceduralSource(name: TileName): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_TILE_SIZE;
+  canvas.height = ATLAS_TILE_SIZE;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('无法创建程序化纹理画布');
+  context.clearRect(0, 0, ATLAS_TILE_SIZE, ATLAS_TILE_SIZE);
+  drawProceduralTile(context, name, ATLAS_TILE_SIZE);
+  return canvas;
+}
+
 /**
- * 运行时拼接图集：8×8 格、每格 128px，四周 2px 边缘外扩防止 mipmap 渗色。
+ * 运行时拼接图集：10×10 格、每格 128px，四周 2px 边缘外扩防止 mipmap 渗色。
+ * 大部分切片来自 Kenney PNG；矿石/熔炉/工具/装备等新切片程序化绘制。
  * UV 由 core/atlasLayout 统一计算，Worker 网格化复用同一套数值。
  */
 export async function buildAtlas(maxAnisotropy = 1): Promise<Atlas> {
   if (TILE_NAMES.length > ATLAS_GRID * ATLAS_GRID) {
-    throw new Error('图集切片数量超过 8×8 布局容量');
+    throw new Error('图集切片数量超过 10×10 布局容量');
   }
 
   const canvas = document.createElement('canvas');
@@ -52,13 +67,16 @@ export async function buildAtlas(maxAnisotropy = 1): Promise<Atlas> {
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = 'high';
 
-  const images = await Promise.all(
-    TILE_NAMES.map((name) => loadImage(`/assets/kenney/tiles/${name}.png`)),
+  const sources = await Promise.all<TileSource>(
+    TILE_NAMES.map((name) => {
+      if (PROCEDURAL_TILES.has(name)) return Promise.resolve(createProceduralSource(name));
+      return loadImage(`/assets/kenney/tiles/${name}.png`);
+    }),
   );
 
   const rects = new Map<TileName, TileRect>();
 
-  images.forEach((image, index) => {
+  sources.forEach((image, index) => {
     const column = index % ATLAS_GRID;
     const row = Math.floor(index / ATLAS_GRID);
     const x = column * ATLAS_CELL + ATLAS_GUTTER;
@@ -150,3 +168,4 @@ export async function buildAtlas(maxAnisotropy = 1): Promise<Atlas> {
     },
   };
 }
+

@@ -265,6 +265,88 @@ canvas#gl {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
 }
 
+.durability-bar {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 3px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.durability-bar i {
+  display: block;
+  height: 100%;
+  background: #57c785;
+}
+
+.durability-bar i.low {
+  background: #e05a4a;
+}
+
+#xp-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 160px;
+  transform: translateX(-50%);
+  width: min(456px, calc(100vw - 24px));
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(8, 12, 16, 0.7);
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+#xp-bar i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(90deg, #57c785, #a8ff4a);
+  transition: width 0.15s linear;
+}
+
+#xp-level {
+  position: absolute;
+  left: 50%;
+  bottom: 169px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-weight: 600;
+  color: #d8ffb0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  letter-spacing: 0.08em;
+}
+
+#action-progress {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 18px);
+  transform: translateX(-50%);
+  width: 84px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(8, 12, 16, 0.72);
+  overflow: hidden;
+}
+
+#action-progress.hidden {
+  display: none;
+}
+
+#action-progress i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: #f4fbff;
+}
+
+#action-progress.eating i {
+  background: #e0a04a;
+}
+
 #hud.inventory-open #crosshair {
   display: none;
 }
@@ -400,6 +482,62 @@ canvas#gl {
 
 .inv-grid-chest {
   margin-bottom: 8px;
+}
+
+.inv-furnace-section {
+  margin-bottom: 10px;
+}
+
+.inv-furnace-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.inv-furnace-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.inv-furnace-label {
+  font-size: 10px;
+  color: #8ca0ad;
+  letter-spacing: 0.06em;
+}
+
+.inv-furnace-progress {
+  position: relative;
+  width: 70px;
+  height: 46px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.inv-furnace-flame {
+  position: absolute;
+  left: 6px;
+  bottom: 0;
+  width: 12px;
+  height: 0%;
+  border-radius: 3px 3px 1px 1px;
+  background: linear-gradient(#ffd35a, #e05a1e);
+  opacity: 0.35;
+}
+
+.inv-furnace-flame.active {
+  opacity: 1;
+}
+
+.inv-furnace-arrow {
+  margin-left: 26px;
+  margin-bottom: 20px;
+  width: 0;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #57c785, #8fe3b4);
+  transition: width 0.12s linear;
 }
 
 .inv-craft-row {
@@ -549,6 +687,92 @@ canvas#gl {
 
 #pause.hidden {
   display: none;
+}
+
+#enchanting {
+  position: fixed;
+  inset: 0;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 12, 16, 0.62);
+  backdrop-filter: blur(2px);
+}
+
+#enchanting.hidden {
+  display: none;
+}
+
+.enchant-card {
+  width: min(360px, calc(100vw - 32px));
+  padding: 20px 22px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(180, 120, 255, 0.24);
+  background: #1b1626;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  color: #eee6ff;
+}
+
+.enchant-title {
+  font-size: 18px;
+  letter-spacing: 0.14em;
+  margin-bottom: 12px;
+  color: #d8b4ff;
+}
+
+.enchant-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  margin-bottom: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(120, 80, 190, 0.12);
+  font-size: 13px;
+}
+
+.enchant-item img {
+  width: 38px;
+  height: 38px;
+  object-fit: cover;
+  image-rendering: pixelated;
+  border-radius: 4px;
+}
+
+.enchant-budget {
+  font-size: 11px;
+  color: #a795c9;
+  margin-bottom: 8px;
+}
+
+.enchant-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.enchant-option {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid #5b3f8f;
+  background: #2b2040;
+  color: #f0e6ff;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.enchant-option:hover:not(:disabled) {
+  background: #3a2a58;
+}
+
+.enchant-option:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .pause-card {
