@@ -86,6 +86,8 @@ export class Vitals {
   saturation = MAX_SATURATION;
   air = MAX_AIR;
   armor = 0;
+  protection = 0;
+  respiration = 0;
   dead = false;
   effects: ActiveEffect[] = [];
 
@@ -105,6 +107,14 @@ export class Vitals {
 
   setArmor(points: number): void {
     this.armor = clamp(Number.isFinite(points) ? Math.round(points) : 0, 0, MAX_ARMOR);
+  }
+
+  setProtection(level: number): void {
+    this.protection = clamp(Number.isFinite(level) ? Math.round(level) : 0, 0, 4);
+  }
+
+  setRespiration(level: number): void {
+    this.respiration = clamp(Number.isFinite(level) ? Math.round(level) : 0, 0, 3);
   }
 
   addEffect(effect: ActiveEffect): void {
@@ -190,7 +200,7 @@ export class Vitals {
     }
 
     if (headInWater) {
-      this.air = Math.max(0, this.air - step);
+      this.air = Math.max(0, this.air - step / (1 + this.respiration * 0.5));
       if (this.air <= 0) {
         this.drownTimer += step;
         while (this.drownTimer >= DROWN_INTERVAL) {
@@ -237,6 +247,7 @@ export class Vitals {
       ? amount
       : amount *
         (1 - Math.min(MAX_ARMOR, this.armor) * ARMOR_REDUCTION) *
+        (1 - this.protection * 0.04) *
         this.getDamageTakenMultiplier();
     const actual = Math.min(this.health, Math.max(0, reduced));
     if (actual <= 0) return 0;
@@ -283,6 +294,8 @@ export class Vitals {
     this.effectRegenTimer = 0;
     this.poisonTimer = 0;
     this.invulnerable = 0;
+    this.protection = 0;
+    this.respiration = 0;
     this.effects = [];
     this.dead = false;
   }
@@ -301,6 +314,8 @@ export class Vitals {
     this.effectRegenTimer = 0;
     this.poisonTimer = 0;
     this.invulnerable = 0;
+    this.protection = 0;
+    this.respiration = 0;
     this.dead = false;
   }
 

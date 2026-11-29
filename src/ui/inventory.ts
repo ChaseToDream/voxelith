@@ -540,6 +540,7 @@ export class InventoryUI {
       const stack = this.stackFor(area, index);
       element.replaceChildren();
       element.classList.toggle('filled', stack !== null);
+      element.classList.toggle('enchanted', !!stack?.enchantments);
       element.classList.toggle(
         'inv-selected',
         area === 'hotbar' && index === this.inventory.selected,

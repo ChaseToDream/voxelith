@@ -13,6 +13,8 @@ export const PROCEDURAL_TILES: ReadonlySet<TileName> = new Set<TileName>([
   'anvil_side',
   'brewing_stand_top',
   'brewing_stand_side',
+  'bookshelf_top',
+  'bookshelf_side',
   'furnace_top',
   'furnace_side',
   'furnace_front',
@@ -35,6 +37,7 @@ export const PROCEDURAL_TILES: ReadonlySet<TileName> = new Set<TileName>([
   'potion_strength',
   'potion_poison',
   'potion_resistance',
+  'book',
   'stick',
   'wood_pickaxe',
   'wood_axe',
@@ -381,6 +384,41 @@ function drawBottle(px: Pixel, water: boolean): void {
   px(4, 6, 1, 7, '#f8fbfd');
 }
 
+function drawBookshelfTop(px: Pixel): void {
+  px(0, 0, 16, 16, '#8a5f34');
+  px(1, 1, 14, 14, '#a97444');
+  for (let y = 2; y < 14; y += 3) {
+    px(1, y, 14, 1, '#8a5f34');
+  }
+  px(1, 1, 14, 1, '#c08a55');
+}
+
+function drawBookshelfSide(px: Pixel): void {
+  px(0, 0, 16, 16, '#6b4628');
+  px(1, 1, 14, 14, '#8a5f34');
+  px(1, 1, 14, 2, '#a97444');
+  px(1, 13, 14, 2, '#a97444');
+  const colors = ['#b23a3a', '#3a6bb2', '#3a9b5a', '#b28a2a', '#7a3ab2'];
+  for (let row = 0; row < 2; row += 1) {
+    const y = 4 + row * 5;
+    for (let col = 0; col < 5; col += 1) {
+      const x = 2 + col * 2;
+      px(x, y, 2, 4, colors[(row * 5 + col) % colors.length]);
+      px(x, y, 1, 4, '#f2ead8');
+    }
+  }
+}
+
+function drawBook(px: Pixel): void {
+  px(3, 3, 10, 11, '#5a3a22');
+  px(4, 4, 8, 9, '#8a5f34');
+  px(4, 4, 1, 9, '#c08a55');
+  px(6, 4, 6, 9, '#f2ead8');
+  px(7, 6, 4, 1, '#b8b0a0');
+  px(7, 8, 4, 1, '#b8b0a0');
+  px(7, 10, 3, 1, '#b8b0a0');
+}
+
 
 export function drawProceduralTile(
   context: CanvasRenderingContext2D,
@@ -404,6 +442,9 @@ export function drawProceduralTile(
   else if (name === 'anvil_side') drawAnvilSide(px);
   else if (name === 'brewing_stand_top') drawBrewingTop(px);
   else if (name === 'brewing_stand_side') drawBrewingSide(px);
+  else if (name === 'bookshelf_top') drawBookshelfTop(px);
+  else if (name === 'bookshelf_side') drawBookshelfSide(px);
+  else if (name === 'book') drawBook(px);
   else if (name === 'furnace_top') drawFurnaceTop(px);
   else if (name === 'furnace_side') drawFurnaceSide(px);
   else if (name === 'furnace_front') drawFurnaceFront(px);

@@ -68,6 +68,7 @@ export class Hotbar {
     this.slots.forEach((slotEl, index) => {
       const stack = this.inventory.hotbar[index];
       slotEl.classList.toggle('selected', index === this.inventory.selected);
+      slotEl.classList.toggle('enchanted', !!stack?.enchantments);
       slotEl.replaceChildren();
 
       const number = document.createElement('span');

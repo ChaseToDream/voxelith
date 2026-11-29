@@ -63,6 +63,7 @@ export const Item = {
   POTION_STRENGTH: 165,
   POTION_POISON: 166,
   POTION_RESISTANCE: 167,
+  BOOK: 170,
 } as const;
 
 /** 工具等级：0=空手，1=木，2=石，3=铁，4=钻石。 */

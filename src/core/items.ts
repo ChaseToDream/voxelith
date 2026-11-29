@@ -98,6 +98,7 @@ const ITEM_BLOCK_IDS: readonly number[] = [
   Block.IRON_BLOCK,
   Block.ANVIL,
   Block.BREWING_STAND,
+  Block.BOOKSHELF,
   Block.FURNACE,
   Block.ENCHANTING_TABLE,
 ];
@@ -313,6 +314,13 @@ const NON_BLOCK_DEFS: readonly ItemDef[] = [
     id: Item.GLASS_BOTTLE,
     name: '玻璃瓶',
     tile: 'glass_bottle',
+    maxStack: MAX_STACK,
+    alphaTexture: true,
+  },
+  {
+    id: Item.BOOK,
+    name: '书',
+    tile: 'book',
     maxStack: MAX_STACK,
     alphaTexture: true,
   },

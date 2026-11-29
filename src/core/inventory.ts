@@ -1,6 +1,6 @@
 ﻿import { Block } from './blocks';
 import { sanitizeEnchantments } from './enchantments';
-import type { Enchantments } from './enchantments';
+import type { EnchantmentId, Enchantments } from './enchantments';
 import { ARMOR_SLOTS, getItemDef, Item } from './items';
 
 export interface ItemStack {
@@ -208,17 +208,50 @@ export class Inventory {
     return true;
   }
 
-  /** 已装备护甲提供的总护甲点数（含保护附魔）。 */
+  /** 已装备护甲提供的总护甲点数。 */
   getArmorPoints(): number {
     let points = 0;
     for (let index = 0; index < this.armor.length; index += 1) {
       const stack = this.armor[index];
       const def = stack ? getItemDef(stack.itemId) : undefined;
-      if (def?.armorSlot === ARMOR_SLOTS[index]) {
-        points += (def.armorPoints ?? 0) + (stack?.enchantments?.protection ?? 0);
-      }
+      if (def?.armorSlot === ARMOR_SLOTS[index]) points += def.armorPoints ?? 0;
     }
     return points;
+  }
+
+  /** 护甲上某种附魔的最高等级。 */
+  getArmorEnchantmentLevel(id: EnchantmentId): number {
+    let level = 0;
+    for (const stack of this.armor) {
+      if (!stack?.enchantments) continue;
+      level = Math.max(level, stack.enchantments[id] ?? 0);
+    }
+    return level;
+  }
+
+  /** 手持物品上某种附魔的等级。 */
+  getSelectedEnchantmentLevel(id: EnchantmentId): number {
+    return this.getSelectedStack()?.enchantments?.[id] ?? 0;
+  }
+
+  getProtectionLevel(): number {
+    return this.getArmorEnchantmentLevel('protection');
+  }
+
+  getRespirationLevel(): number {
+    return this.getArmorEnchantmentLevel('respiration');
+  }
+
+  getFeatherFallingLevel(): number {
+    return this.getArmorEnchantmentLevel('feather_falling');
+  }
+
+  getAquaAffinityLevel(): number {
+    return this.getArmorEnchantmentLevel('aqua_affinity');
+  }
+
+  getThornsLevel(): number {
+    return this.getArmorEnchantmentLevel('thorns');
   }
 
   getSlot(area: SlotArea, index: number): ItemStack | null {

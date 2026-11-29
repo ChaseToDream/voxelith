@@ -29,6 +29,7 @@ export const Block = {
   IRON_BLOCK: 24,
   ANVIL: 25,
   BREWING_STAND: 26,
+  BOOKSHELF: 27,
 } as const;
 
 export type BlockId = number;
@@ -373,6 +374,18 @@ const DEFS: readonly BlockDef[] = [
     hardness: 0.5,
     tool: 'pickaxe',
     minTier: 1,
+  },
+  {
+    id: Block.BOOKSHELF,
+    name: '书架',
+    top: 'bookshelf_top',
+    bottom: 'bookshelf_top',
+    side: 'bookshelf_side',
+    solid: true,
+    opaque: true,
+    breakable: true,
+    hardness: 1.5,
+    tool: 'axe',
   },
   {
     id: Block.FURNACE,

@@ -86,6 +86,22 @@ const DEATH_MESSAGES: Readonly<Record<DamageSource, string>> = {
 
 const FACING_NAMES = ['北', '东', '南', '西'];
 
+const ORE_BLOCKS: ReadonlySet<number> = new Set([
+  Block.COAL_ORE,
+  Block.IRON_ORE,
+  Block.GOLD_ORE,
+  Block.DIAMOND_ORE,
+  Block.REDSTONE_ORE,
+  Block.LAPIS_ORE,
+]);
+
+const SILK_TOUCH_BLOCKS: ReadonlySet<number> = new Set([
+  ...ORE_BLOCKS,
+  Block.GLASS,
+  Block.STONE,
+  Block.GRASS,
+]);
+
 function getFacing(yaw: number): { name: string; degrees: number } {
   const degrees = ((((-yaw * 180) / Math.PI) % 360) + 360) % 360;
   return { name: FACING_NAMES[Math.round(degrees / 90) % 4], degrees };
@@ -254,6 +270,8 @@ async function boot(): Promise<void> {
     inventoryUI.refresh();
     enchanting.refresh();
     vitals.setArmor(inventory.getArmorPoints());
+    vitals.setProtection(inventory.getProtectionLevel());
+    vitals.setRespiration(inventory.getRespirationLevel());
     survivalHud.update(vitals);
     updateXpHud();
     scheduleSave();
@@ -293,6 +311,8 @@ async function boot(): Promise<void> {
     onDeath: (source) => handleDeath(source),
   });
   vitals.setArmor(inventory.getArmorPoints());
+  vitals.setProtection(inventory.getProtectionLevel());
+  vitals.setRespiration(inventory.getRespirationLevel());
   survivalHud.update(vitals);
   effectsHud.update(vitals);
 
@@ -331,7 +351,17 @@ async function boot(): Promise<void> {
     onXp: (value, x, y, z) => {
       xpOrbs.spawn(value, x, y, z);
     },
-    onAttackPlayer: (damage) => {
+    onAttackPlayer: (damage, mob) => {
+      const thorns = inventory.getThornsLevel();
+      if (thorns > 0) {
+        mobs.damage(
+          mob,
+          thorns * 1.5,
+          mob.x - player.x,
+          mob.z - player.z,
+          2,
+        );
+      }
       vitals.damage(damage, 'mob');
       survivalHud.flashHurt();
     },
@@ -446,6 +476,8 @@ async function boot(): Promise<void> {
 
     vitals.reset();
     vitals.setArmor(inventory.getArmorPoints());
+    vitals.setProtection(inventory.getProtectionLevel());
+    vitals.setRespiration(inventory.getRespirationLevel());
     player.respawn(world);
     dead = false;
     waitingForSpawnChunk =
@@ -476,11 +508,13 @@ async function boot(): Promise<void> {
   function miningSpeed(def: ReturnType<typeof getBlockDef>): number {
     const stack = inventory.getSelectedStack();
     const tool = stack ? getItemDef(stack.itemId)?.tool : undefined;
-    if (!tool) return 1;
-    if (def.tool && tool.type !== def.tool) return 1;
-    if (tool.tier < (def.minTier ?? 0)) return 1;
+    const waterPenalty =
+      player.isHeadInWater(world) && inventory.getAquaAffinityLevel() === 0 ? 0.2 : 1;
+    if (!tool) return waterPenalty;
+    if (def.tool && tool.type !== def.tool) return waterPenalty;
+    if (tool.tier < (def.minTier ?? 0)) return waterPenalty;
     const efficiency = stack?.enchantments?.efficiency ?? 0;
-    return tool.speed * (1 + efficiency * 0.25);
+    return tool.speed * (1 + efficiency * 0.25) * waterPenalty;
   }
 
   function dropStackAt(stack: NonNullable<(typeof inventory.hotbar)[number]>, x: number, y: number, z: number): void {
@@ -523,17 +557,33 @@ async function boot(): Promise<void> {
     }
 
     const tool = selectedTool();
+    const stack = inventory.getSelectedStack();
+    const enchantments = stack?.enchantments;
+    const silkTouch = (enchantments?.silk_touch ?? 0) > 0;
+    const fortune = enchantments?.fortune ?? 0;
     const harvest = canHarvestBlock(def);
     world.setBlock(hit.x, hit.y, hit.z, Block.AIR);
 
     if (harvest) {
-      const drop = getBlockDrop(hit.blockId);
-      if (drop) {
-        drops.spawn(drop.itemId, drop.count, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, {
+      if (silkTouch && SILK_TOUCH_BLOCKS.has(hit.blockId)) {
+        drops.spawn(hit.blockId, 1, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, {
           vx: (Math.random() - 0.5) * 1.2,
           vy: 2.4,
           vz: (Math.random() - 0.5) * 1.2,
         });
+      } else {
+        const drop = getBlockDrop(hit.blockId);
+        if (drop) {
+          let count = drop.count;
+          if (ORE_BLOCKS.has(hit.blockId) && fortune > 0) {
+            count += Math.floor(Math.random() * (fortune + 1));
+          }
+          drops.spawn(drop.itemId, count, hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, {
+            vx: (Math.random() - 0.5) * 1.2,
+            vy: 2.4,
+            vz: (Math.random() - 0.5) * 1.2,
+          });
+        }
       }
       if (hit.blockId === Block.LEAVES && Math.random() < 0.15) {
         drops.spawn(Item.APPLE, 1, hit.x + 0.5, hit.y + 0.8, hit.z + 0.5, {
@@ -734,7 +784,9 @@ async function boot(): Promise<void> {
     const damage = (tool?.attackDamage ?? 1) + sharpness + vitals.getAttackBonus();
     const dx = hit.mob.x - player.x;
     const dz = hit.mob.z - player.z;
-    mobs.damage(hit.mob, damage, dx, dz);
+    mobs.setLooting(stack?.enchantments?.looting ?? 0);
+    const knockback = stack?.enchantments?.knockback ?? 0;
+    mobs.damage(hit.mob, damage, dx, dz, 5.5 + knockback * 2);
 
     if (tool) {
       inventory.damageSelectedTool(1);
@@ -753,11 +805,24 @@ async function boot(): Promise<void> {
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
+  function bookshelfPowerAt(x: number, y: number, z: number): number {
+    let count = 0;
+    for (let dy = 0; dy <= 1; dy += 1) {
+      for (let dz = -2; dz <= 2; dz += 1) {
+        for (let dx = -2; dx <= 2; dx += 1) {
+          if (dx === 0 && dz === 0) continue;
+          if (world.getBlock(x + dx, y + dy, z + dz) === Block.BOOKSHELF) count += 1;
+        }
+      }
+    }
+    return Math.min(15, count);
+  }
+
   function openEnchanting(hit: RaycastHit): void {
     if (!ready || paused || inventoryOpen || dead) return;
     if (hit.blockId !== Block.ENCHANTING_TABLE) return;
     inventoryOpen = true;
-    enchanting.open();
+    enchanting.open(bookshelfPowerAt(hit.x, hit.y, hit.z));
     hudEl?.classList.add('inventory-open');
     hintEl?.classList.add('hidden');
     if (document.pointerLockElement) document.exitPointerLock();
@@ -1217,6 +1282,8 @@ async function boot(): Promise<void> {
 
           if (!waitingForSpawnChunk) {
             vitals.setArmor(inventory.getArmorPoints());
+            vitals.setProtection(inventory.getProtectionLevel());
+            vitals.setRespiration(inventory.getRespirationLevel());
 
             const beforeX = player.x;
             const beforeZ = player.z;
@@ -1235,7 +1302,13 @@ async function boot(): Promise<void> {
             }
 
             const fallDamage = fallDamageFor(player.consumeFallDistance());
-            if (fallDamage > 0) vitals.damage(fallDamage, 'fall');
+            if (fallDamage > 0) {
+              const feather = inventory.getFeatherFallingLevel();
+              vitals.damage(
+                fallDamage * Math.max(0.2, 1 - feather * 0.15),
+                'fall',
+              );
+            }
 
             vitals.update(dt, !player.fly && player.isHeadInWater(world));
             survivalHud.update(vitals);

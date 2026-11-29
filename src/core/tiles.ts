@@ -37,6 +37,8 @@ export const TILE_NAMES = [
   'anvil_side',
   'brewing_stand_top',
   'brewing_stand_side',
+  'bookshelf_top',
+  'bookshelf_side',
   'furnace_top',
   'furnace_side',
   'furnace_front',
@@ -60,6 +62,7 @@ export const TILE_NAMES = [
   'potion_strength',
   'potion_poison',
   'potion_resistance',
+  'book',
   'stick',
 
   'wood_pickaxe',

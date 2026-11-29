@@ -211,6 +211,17 @@ export const RECIPES: readonly Recipe[] = [
     key: { G: Block.GLASS },
     result: { itemId: Item.GLASS_BOTTLE, count: 3 },
   },
+  {
+    id: 'book',
+    ingredients: [P, P, P],
+    result: { itemId: Item.BOOK, count: 1 },
+  },
+  {
+    id: 'bookshelf',
+    pattern: ['PPP', 'BBB', 'PPP'],
+    key: { P, B: Item.BOOK },
+    result: { itemId: Block.BOOKSHELF, count: 1 },
+  },
   ...toolRecipes('wood', P),
   ...toolRecipes('stone', C),
   ...toolRecipes('iron', I),

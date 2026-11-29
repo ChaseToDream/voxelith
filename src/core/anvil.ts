@@ -1,4 +1,4 @@
-import type { Enchantments, EnchantmentId } from './enchantments';
+import { mergeEnchantments as mergeEnchantmentMaps } from './enchantments';
 import type { ItemStack } from './inventory';
 import { getItemDef } from './items';
 
@@ -20,28 +20,6 @@ function copyStack(stack: ItemStack): ItemStack {
     ...stack,
     enchantments: stack.enchantments ? { ...stack.enchantments } : undefined,
   };
-}
-
-function mergeEnchantments(
-  a: ItemStack,
-  b: ItemStack,
-): Enchantments | undefined {
-  const result: Enchantments = {};
-  const ids = new Set<string>([
-    ...Object.keys(a.enchantments ?? {}),
-    ...Object.keys(b.enchantments ?? {}),
-  ]);
-  for (const rawId of ids) {
-    const id = rawId as EnchantmentId;
-    const left = a.enchantments?.[id];
-    const right = b.enchantments?.[id];
-    if (left !== undefined && right !== undefined) {
-      result[id] = Math.min(3, Math.max(left, right) + 1);
-    } else {
-      result[id] = Math.max(left ?? 0, right ?? 0);
-    }
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 /**
@@ -74,7 +52,10 @@ export function anvilResult(
         max,
         Math.max(1, targetDurability + materialDurability + Math.floor(max * 0.12)),
       );
-      result.enchantments = mergeEnchantments(target, material);
+      result.enchantments = mergeEnchantmentMaps(
+        target.enchantments,
+        material.enchantments,
+      );
       if (name) result.name = name;
       else delete result.name;
       return {

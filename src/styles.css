@@ -245,6 +245,37 @@ canvas#gl {
   box-shadow: 0 0 0 2px rgba(87, 199, 133, 0.85) inset, 0 0 12px rgba(87, 199, 133, 0.45);
 }
 
+.hotbar-slot.enchanted::before,
+.inv-slot.enchanted::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(180, 80, 255, 0) 20%,
+    rgba(198, 116, 255, 0.38) 48%,
+    rgba(180, 80, 255, 0) 76%
+  );
+  background-size: 220% 220%;
+  animation: enchant-glint 2.4s linear infinite;
+  mix-blend-mode: screen;
+}
+
+@keyframes enchant-glint {
+  0% {
+    background-position: 180% 180%;
+  }
+  100% {
+    background-position: -80% -80%;
+  }
+}
+
+.enchanted-icon {
+  filter: drop-shadow(0 0 6px rgba(190, 110, 255, 0.9));
+}
+
 .hotbar-num {
   position: absolute;
   left: 3px;
@@ -877,6 +908,26 @@ canvas#gl {
 .enchant-option:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.enchant-option-title {
+  display: block;
+  font-weight: 600;
+}
+
+.enchant-option-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #b9a7d9;
+  line-height: 1.4;
+}
+
+.enchant-empty {
+  padding: 8px 2px;
+  font-size: 12px;
+  color: #a795c9;
+  line-height: 1.5;
 }
 
 .pause-card {

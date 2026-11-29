@@ -1,8 +1,12 @@
 import {
-  ENCHANTMENT_MAX_LEVEL,
+  ENCHANTMENT_DEFS,
   ENCHANTMENT_NAMES,
-  Enchantment,
+  areEnchantmentsIncompatible,
   formatEnchantments,
+  getEnchantmentMaxLevel,
+  getItemEnchantTargets,
+  isEnchantmentApplicable,
+  toRoman,
 } from '../core/enchantments';
 import type { EnchantmentId } from '../core/enchantments';
 import type { Inventory, ItemStack } from '../core/inventory';
@@ -15,11 +19,13 @@ export interface EnchantingUIOptions {
   onChange?: () => void;
 }
 
-function roman(level: number): string {
-  return level === 1 ? 'I' : level === 2 ? 'II' : 'III';
+interface EnchantOption {
+  id: EnchantmentId;
+  level: number;
+  cost: number;
 }
 
-/** 简单附魔台：消耗等级为手持工具/护甲添加或升级附魔。 */
+/** 附魔台：书架提供附魔能力，随机生成 3 个可应用附魔。 */
 export class EnchantingUI {
   private readonly root: HTMLElement;
   private readonly card: HTMLElement;
@@ -27,6 +33,8 @@ export class EnchantingUI {
   private readonly itemEl: HTMLElement;
   private readonly optionsEl: HTMLElement;
   private opened = false;
+  private power = 0;
+  private options: EnchantOption[] = [];
 
   closeRequest?: () => void;
 
@@ -34,7 +42,7 @@ export class EnchantingUI {
     container: HTMLElement,
     private readonly inventory: Inventory,
     private readonly xp: XpSystem,
-    private readonly options: EnchantingUIOptions = {},
+    private readonly hooks: EnchantingUIOptions = {},
   ) {
     this.root = document.createElement('div');
     this.root.id = 'enchanting';
@@ -65,9 +73,11 @@ export class EnchantingUI {
     return this.opened;
   }
 
-  open(): void {
+  open(power = 0): void {
     this.opened = true;
+    this.power = Math.max(0, Math.min(15, Math.floor(power)));
     this.root.classList.remove('hidden');
+    this.reroll();
     this.render();
   }
 
@@ -76,17 +86,69 @@ export class EnchantingUI {
     this.root.classList.add('hidden');
   }
 
+  /** 背包变化后刷新显示，但不重新随机选项。 */
   refresh(): void {
     if (this.opened) this.render();
   }
 
-  private primaryEnchantment(stack: ItemStack): EnchantmentId | null {
-    const def = getItemDef(stack.itemId);
-    if (!def?.enchantable) return null;
-    if (def.tool?.type === 'sword') return Enchantment.SHARPNESS;
-    if (def.tool) return Enchantment.EFFICIENCY;
-    if (def.armorSlot) return Enchantment.PROTECTION;
-    return null;
+  private levelCap(maxLevel: number): number {
+    return Math.max(1, Math.min(maxLevel, 1 + Math.floor(this.power / 3)));
+  }
+
+  private isCompatible(stack: ItemStack, id: EnchantmentId): boolean {
+    const existing = stack.enchantments;
+    if (!existing) return true;
+    return !Object.keys(existing).some(
+      (key) =>
+        key !== id &&
+        areEnchantmentsIncompatible(id, key as EnchantmentId),
+    );
+  }
+
+  private reroll(): void {
+    const stack = this.inventory.getSelectedStack();
+    const def = stack ? getItemDef(stack.itemId) : undefined;
+    this.options = [];
+
+    if (!stack || !def) return;
+    const targets = getItemEnchantTargets(def.tool, def.armorSlot);
+    if (targets.length === 0) return;
+
+    const pool = (Object.keys(ENCHANTMENT_DEFS) as EnchantmentId[])
+      .filter((id) => isEnchantmentApplicable(id, targets))
+      .filter((id) => {
+        const current = stack.enchantments?.[id] ?? 0;
+        return current < getEnchantmentMaxLevel(id) && this.isCompatible(stack, id);
+      });
+
+    // 洗牌后取前 3 个，避免每次打开都是固定顺序。
+    for (let index = pool.length - 1; index > 0; index -= 1) {
+      const swap = Math.floor(Math.random() * (index + 1));
+      [pool[index], pool[swap]] = [pool[swap], pool[index]];
+    }
+
+    // 同一批选项之间也不能互相冲突（例如时运与精准采集）。
+    const picked: EnchantmentId[] = [];
+    for (const id of pool) {
+      if (picked.length >= 3) break;
+      if (picked.some((other) => areEnchantmentsIncompatible(id, other))) continue;
+      picked.push(id);
+    }
+
+    for (const id of picked) {
+      const maxLevel = getEnchantmentMaxLevel(id);
+      const cap = this.levelCap(maxLevel);
+      const current = stack.enchantments?.[id] ?? 0;
+      const level = Math.min(
+        maxLevel,
+        Math.max(current + 1, 1 + Math.floor(Math.random() * cap)),
+      );
+      this.options.push({
+        id,
+        level,
+        cost: Math.min(3, level),
+      });
+    }
   }
 
   private render(): void {
@@ -95,13 +157,13 @@ export class EnchantingUI {
     this.optionsEl.replaceChildren();
 
     if (!stack || !def) {
-      this.itemEl.textContent = '手持工具或护甲后再打开附魔台';
+      this.itemEl.textContent = '手持工具、剑或护甲后再打开附魔台';
       return;
     }
 
-    const primary = this.primaryEnchantment(stack);
-    if (!primary) {
-      this.itemEl.textContent = `${def.name} 不能附魔`;
+    const targets = getItemEnchantTargets(def.tool, def.armorSlot);
+    if (targets.length === 0) {
+      this.itemEl.textContent = `${itemDisplayName(stack)} 不能附魔`;
       return;
     }
 
@@ -111,51 +173,74 @@ export class EnchantingUI {
     image.src = tileIconUrl(def.tile);
     image.alt = def.name;
     image.draggable = false;
+    if (stack.enchantments) image.classList.add('enchanted-icon');
     const text = document.createElement('span');
     text.textContent = `${itemDisplayName(stack)}${enchantText ? ` · ${enchantText}` : ' · 未附魔'}`;
     this.itemEl.append(image, text);
 
     const budget = document.createElement('div');
     budget.className = 'enchant-budget';
-    budget.textContent = `等级 ${this.xp.level} · 经验 ${this.xp.xp}/${this.xp.xpToNext} · 青金石 ${this.inventory.countItem(Item.LAPIS_LAZULI)}`;
+    budget.textContent = `等级 ${this.xp.level} · 经验 ${this.xp.xp}/${this.xp.xpToNext} · 青金石 ${this.inventory.countItem(Item.LAPIS_LAZULI)} · 书架 ${this.power}/15`;
     this.optionsEl.appendChild(budget);
 
-    this.addOption(stack, primary);
-    if (primary !== Enchantment.UNBREAKING) {
-      this.addOption(stack, Enchantment.UNBREAKING);
+    if (this.options.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'enchant-empty';
+      empty.textContent =
+        this.power < 15
+          ? '提高附魔台周围的书架数量可以解锁更高等级附魔。'
+          : '当前物品没有可再提升的附魔。';
+      this.optionsEl.appendChild(empty);
+      return;
+    }
+
+    for (const option of this.options) {
+      this.addOption(stack, option);
     }
   }
 
-  private addOption(stack: ItemStack, id: EnchantmentId): void {
-    const current = stack.enchantments?.[id] ?? 0;
-    const next = current + 1;
+  private addOption(stack: ItemStack, option: EnchantOption): void {
+    const def = ENCHANTMENT_DEFS[option.id];
+    const lapis = this.inventory.countItem(Item.LAPIS_LAZULI);
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'enchant-option';
-    const maxed = next > ENCHANTMENT_MAX_LEVEL;
-    const cost = Math.min(ENCHANTMENT_MAX_LEVEL, next);
-    const lapis = this.inventory.countItem(Item.LAPIS_LAZULI);
-    button.disabled = maxed || this.xp.level < cost || lapis < cost;
-    button.textContent = maxed
-      ? `${ENCHANTMENT_NAMES[id]} 已达上限`
-      : `${ENCHANTMENT_NAMES[id]} ${roman(next)} · 消耗 ${cost} 级 + ${cost} 青金石`;
-    if (!maxed && this.xp.level >= cost && lapis >= cost) {
+    button.disabled = this.xp.level < option.cost || lapis < option.cost;
+
+    const title = document.createElement('span');
+    title.className = 'enchant-option-title';
+    title.textContent = `${ENCHANTMENT_NAMES[option.id]} ${toRoman(option.level)} · 消耗 ${option.cost} 级 + ${option.cost} 青金石`;
+    const description = document.createElement('span');
+    description.className = 'enchant-option-desc';
+    description.textContent = def.description;
+    button.append(title, description);
+
+    if (!button.disabled) {
       button.addEventListener('click', () => {
-        if (!this.inventory.removeItem(Item.LAPIS_LAZULI, cost)) return;
-        if (!this.xp.spendLevels(cost)) {
-          this.inventory.add(Item.LAPIS_LAZULI, cost);
+        if (this.inventory.removeItem(Item.LAPIS_LAZULI, option.cost) === false) return;
+        if (!this.xp.spendLevels(option.cost)) {
+          this.inventory.add(Item.LAPIS_LAZULI, option.cost);
           return;
         }
+
         const nextStack: ItemStack = {
           ...stack,
-          enchantments: { ...(stack.enchantments ?? {}), [id]: next },
+          enchantments: {
+            ...(stack.enchantments ?? {}),
+            [option.id]: Math.max(
+              stack.enchantments?.[option.id] ?? 0,
+              option.level,
+            ),
+          },
         };
         if (!this.inventory.setSlot('hotbar', this.inventory.selected, nextStack)) {
-          this.xp.add(cost);
-          this.inventory.add(Item.LAPIS_LAZULI, cost);
+          this.xp.add(option.cost);
+          this.inventory.add(Item.LAPIS_LAZULI, option.cost);
           return;
         }
-        this.options.onChange?.();
+
+        this.hooks.onChange?.();
+        this.reroll();
         this.render();
       });
     }

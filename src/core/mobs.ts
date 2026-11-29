@@ -39,7 +39,7 @@ export interface MobPlayer {
 export interface MobHooks {
   onDrop?: (itemId: number, count: number, x: number, y: number, z: number) => void;
   onXp?: (value: number, x: number, y: number, z: number) => void;
-  onAttackPlayer?: (damage: number) => void;
+  onAttackPlayer?: (damage: number, mob: Mob) => void;
 }
 
 export interface MobHit {
@@ -59,7 +59,13 @@ const MOB_SIZE: Readonly<Record<MobType, { width: number; height: number; speed:
 /** 猪与僵尸：重力、实体碰撞、简单游荡/追击 AI、受击与掉落。 */
 export class MobSystem {
   readonly mobs: Mob[] = [];
+  /** 玩家手持剑的抢夺等级，影响击杀掉落。 */
+  lootingLevel = 0;
   private nextId = 1;
+
+  setLooting(level: number): void {
+    this.lootingLevel = Math.max(0, Math.min(3, Math.floor(level)));
+  }
 
   spawn(type: MobType, x: number, y: number, z: number): Mob {
     const size = MOB_SIZE[type];
@@ -182,7 +188,7 @@ export class MobSystem {
       );
       if (!sight || sight.distance > distance - 0.35) {
         mob.attackCooldown = 1.1;
-        this.hooks.onAttackPlayer?.(3);
+        this.hooks.onAttackPlayer?.(3, mob);
       }
     }
 
@@ -343,15 +349,21 @@ export class MobSystem {
   }
 
   /** 对生物造成伤害；返回是否击杀。距离过近的连续攻击会被无敌帧忽略。 */
-  damage(mob: Mob, amount: number, knockbackX: number, knockbackZ: number): boolean {
+  damage(
+    mob: Mob,
+    amount: number,
+    knockbackX: number,
+    knockbackZ: number,
+    knockbackStrength = 5.5,
+  ): boolean {
     if (mob.dead || !(amount > 0)) return false;
     if (mob.hurtTime > 0) return false;
 
     mob.health -= amount;
     mob.hurtTime = 0.35;
     const length = Math.hypot(knockbackX, knockbackZ) || 1;
-    mob.vx += (knockbackX / length) * 5.5;
-    mob.vz += (knockbackZ / length) * 5.5;
+    mob.vx += (knockbackX / length) * knockbackStrength;
+    mob.vz += (knockbackZ / length) * knockbackStrength;
     if (mob.health <= 0) {
       this.kill(mob);
       return true;
@@ -363,12 +375,28 @@ export class MobSystem {
     if (mob.dead) return;
     mob.dead = true;
     mob.health = 0;
+    const lootingBonus =
+      this.lootingLevel > 0
+        ? Math.floor(Math.random() * (this.lootingLevel + 1))
+        : 0;
     if (mob.type === 'pig') {
-      this.hooks.onDrop?.(Item.RAW_PORKCHOP, 1 + Math.floor(Math.random() * 2), mob.x, mob.y + 0.5, mob.z);
+      this.hooks.onDrop?.(
+        Item.RAW_PORKCHOP,
+        1 + Math.floor(Math.random() * 2) + lootingBonus,
+        mob.x,
+        mob.y + 0.5,
+        mob.z,
+      );
       this.hooks.onXp?.(1 + Math.floor(Math.random() * 3), mob.x, mob.y + 0.5, mob.z);
     } else {
       if (Math.random() < 0.75) {
-        this.hooks.onDrop?.(Item.ROTTEN_FLESH, 1 + Math.floor(Math.random() * 2), mob.x, mob.y + 0.5, mob.z);
+        this.hooks.onDrop?.(
+          Item.ROTTEN_FLESH,
+          1 + Math.floor(Math.random() * 2) + lootingBonus,
+          mob.x,
+          mob.y + 0.5,
+          mob.z,
+        );
       }
       this.hooks.onXp?.(5, mob.x, mob.y + 0.5, mob.z);
     }
