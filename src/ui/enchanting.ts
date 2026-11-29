@@ -6,6 +6,7 @@ import {
 } from '../core/enchantments';
 import type { EnchantmentId } from '../core/enchantments';
 import type { Inventory, ItemStack } from '../core/inventory';
+import { itemDisplayName } from '../core/inventory';
 import { getItemDef, Item } from '../core/items';
 import type { XpSystem } from '../core/xp';
 import { tileIconUrl } from '../render/proceduralTiles';
@@ -111,7 +112,7 @@ export class EnchantingUI {
     image.alt = def.name;
     image.draggable = false;
     const text = document.createElement('span');
-    text.textContent = `${def.name}${enchantText ? ` · ${enchantText}` : ' · 未附魔'}`;
+    text.textContent = `${itemDisplayName(stack)}${enchantText ? ` · ${enchantText}` : ' · 未附魔'}`;
     this.itemEl.append(image, text);
 
     const budget = document.createElement('div');

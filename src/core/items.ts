@@ -1,5 +1,7 @@
 import { Block, getBlockDef } from './blocks';
 import type { ToolType } from './blocks';
+import type { ActiveEffect } from './effects';
+import { Effect } from './effects';
 import { Item } from './itemIds';
 import type { TileName } from './tiles';
 
@@ -35,6 +37,12 @@ export interface ToolInfo {
   attackDamage: number;
 }
 
+export interface PotionDrink {
+  heal?: number;
+  effects?: readonly ActiveEffect[];
+  returnItem?: number;
+}
+
 export interface ItemDef {
   id: number;
   name: string;
@@ -49,12 +57,16 @@ export interface ItemDef {
   armorPoints?: number;
   /** 可作为食物食用时的恢复量。 */
   food?: FoodValue;
+  /** 药水饮用效果；与食物共用长按使用流程。 */
+  drink?: PotionDrink;
   /** 图标带透明背景，掉落物材质需要开启透明。 */
   alphaTexture?: boolean;
   /** 工具属性；挖掘速度、耐久与攻击伤害。 */
   tool?: ToolInfo;
   /** 最大耐久；工具与护甲使用。 */
   maxDurability?: number;
+  /** 铁砧修理材料；工具与护甲使用。 */
+  repairMaterial?: number;
   /** 可被附魔台附魔。 */
   enchantable?: boolean;
 }
@@ -83,6 +95,9 @@ const ITEM_BLOCK_IDS: readonly number[] = [
   Block.DIAMOND_ORE,
   Block.REDSTONE_ORE,
   Block.LAPIS_ORE,
+  Block.IRON_BLOCK,
+  Block.ANVIL,
+  Block.BREWING_STAND,
   Block.FURNACE,
   Block.ENCHANTING_TABLE,
 ];
@@ -144,6 +159,13 @@ const TOOL_LABELS: Readonly<Record<ToolType, string>> = {
   sword: '剑',
 };
 
+function repairMaterialForTier(tier: number): number {
+  if (tier === 1) return Block.PLANKS;
+  if (tier === 2) return Block.COBBLE;
+  if (tier === 3) return Item.IRON_INGOT;
+  return Item.DIAMOND;
+}
+
 const TOOL_DEFS: ItemDef[] = [];
 for (const material of MATERIALS) {
   for (let index = 0; index < TOOL_TYPES.length; index += 1) {
@@ -154,6 +176,7 @@ for (const material of MATERIALS) {
       tile: `${material.tile}_${type}` as TileName,
       maxStack: 1,
       maxDurability: material.durability,
+      repairMaterial: repairMaterialForTier(material.tier),
       alphaTexture: true,
       enchantable: true,
       tool: {
@@ -227,6 +250,9 @@ for (const material of ARMOR_MATERIALS) {
       tile: `${material.tile}_${ARMOR_SLOTS[index] === 'head' ? 'helmet' : ARMOR_SLOTS[index] === 'chest' ? 'chestplate' : ARMOR_SLOTS[index] === 'legs' ? 'leggings' : 'boots'}` as TileName,
       maxStack: 1,
       maxDurability: material.durability[index],
+      repairMaterial: repairMaterialForTier(
+        material.label === '木' ? 1 : material.label === '石' ? 2 : material.label === '铁' ? 3 : 4,
+      ),
       armorSlot: ARMOR_SLOTS[index],
       armorPoints: material.points[index],
       alphaTexture: true,
@@ -282,6 +308,86 @@ const NON_BLOCK_DEFS: readonly ItemDef[] = [
     maxStack: MAX_STACK,
     food: { hunger: 4, saturation: 0.8 },
     alphaTexture: true,
+  },
+  {
+    id: Item.GLASS_BOTTLE,
+    name: '玻璃瓶',
+    tile: 'glass_bottle',
+    maxStack: MAX_STACK,
+    alphaTexture: true,
+  },
+  {
+    id: Item.WATER_BOTTLE,
+    name: '水瓶',
+    tile: 'water_bottle',
+    maxStack: 1,
+    alphaTexture: true,
+  },
+  {
+    id: Item.POTION_HEALING,
+    name: '治疗药水',
+    tile: 'potion_healing',
+    maxStack: 1,
+    alphaTexture: true,
+    drink: {
+      heal: 4,
+      returnItem: Item.GLASS_BOTTLE,
+    },
+  },
+  {
+    id: Item.POTION_GREATER_HEALING,
+    name: '强效治疗药水',
+    tile: 'potion_greater_healing',
+    maxStack: 1,
+    alphaTexture: true,
+    drink: {
+      heal: 8,
+      returnItem: Item.GLASS_BOTTLE,
+    },
+  },
+  {
+    id: Item.POTION_SWIFTNESS,
+    name: '迅捷药水',
+    tile: 'potion_swiftness',
+    maxStack: 1,
+    alphaTexture: true,
+    drink: {
+      effects: [{ id: Effect.SPEED, duration: 60, amplifier: 0 }],
+      returnItem: Item.GLASS_BOTTLE,
+    },
+  },
+  {
+    id: Item.POTION_STRENGTH,
+    name: '力量药水',
+    tile: 'potion_strength',
+    maxStack: 1,
+    alphaTexture: true,
+    drink: {
+      effects: [{ id: Effect.STRENGTH, duration: 60, amplifier: 0 }],
+      returnItem: Item.GLASS_BOTTLE,
+    },
+  },
+  {
+    id: Item.POTION_POISON,
+    name: '剧毒药水',
+    tile: 'potion_poison',
+    maxStack: 1,
+    alphaTexture: true,
+    drink: {
+      effects: [{ id: Effect.POISON, duration: 20, amplifier: 0 }],
+      returnItem: Item.GLASS_BOTTLE,
+    },
+  },
+  {
+    id: Item.POTION_RESISTANCE,
+    name: '抗性药水',
+    tile: 'potion_resistance',
+    maxStack: 1,
+    alphaTexture: true,
+    drink: {
+      effects: [{ id: Effect.RESISTANCE, duration: 60, amplifier: 0 }],
+      returnItem: Item.GLASS_BOTTLE,
+    },
   },
   {
     id: Item.COAL,

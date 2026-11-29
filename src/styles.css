@@ -540,6 +540,110 @@ canvas#gl {
   transition: width 0.12s linear;
 }
 
+.inv-brewing-section,
+.inv-anvil-section {
+  margin-bottom: 10px;
+}
+
+.inv-brewing-bottles {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 8px;
+}
+
+.inv-brewing-row,
+.inv-anvil-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.inv-brewing-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.inv-anvil-name {
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #3a4a56;
+  background: #10161c;
+  color: #e8f2f8;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.inv-anvil-name:focus {
+  outline: none;
+  border-color: #57c785;
+}
+
+.inv-anvil-cost {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #8ca0ad;
+}
+
+.inv-anvil-cost.ready {
+  color: #8fe3b4;
+}
+
+.effects-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 204px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(560px, calc(100vw - 24px));
+}
+
+.effects-hud.hidden {
+  display: none;
+}
+
+.effect-chip {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(10, 14, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #d8f0e2;
+  font-size: 11px;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.effect-chip.effect-speed {
+  color: #8ce7ff;
+  border-color: rgba(60, 180, 220, 0.45);
+}
+
+.effect-chip.effect-strength {
+  color: #ff9a66;
+  border-color: rgba(220, 90, 40, 0.45);
+}
+
+.effect-chip.effect-poison {
+  color: #9ad45a;
+  border-color: rgba(90, 138, 42, 0.5);
+}
+
+.effect-chip.effect-resistance {
+  color: #9aaad4;
+  border-color: rgba(90, 106, 160, 0.5);
+}
+
+.effect-chip.effect-regeneration {
+  color: #ff9ecf;
+  border-color: rgba(200, 80, 150, 0.5);
+}
+
 .inv-craft-row {
   display: flex;
   align-items: center;

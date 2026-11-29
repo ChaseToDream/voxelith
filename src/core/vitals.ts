@@ -1,3 +1,5 @@
+import { Effect, sanitizeEffects } from './effects';
+import type { ActiveEffect } from './effects';
 import { clamp } from './noise';
 
 export const MAX_HEALTH = 20;
@@ -17,8 +19,9 @@ const DROWN_DAMAGE = 2;
 const HURT_INVULNERABLE = 0.5;
 /** 每点护甲抵消 4% 伤害，20 点上限即 80%。 */
 const ARMOR_REDUCTION = 0.04;
+const EFFECT_TICK_INTERVAL = 2.5;
 
-export type DamageSource = 'fall' | 'drown' | 'starve' | 'mob' | 'generic';
+export type DamageSource = 'fall' | 'drown' | 'starve' | 'mob' | 'poison' | 'generic';
 
 export interface SerializedVitals {
   health: number;
@@ -26,6 +29,7 @@ export interface SerializedVitals {
   saturation: number;
   exhaustion: number;
   air: number;
+  effects?: ActiveEffect[];
 }
 
 export interface VitalsOptions {
@@ -63,6 +67,7 @@ export function sanitizeVitals(value: unknown): SerializedVitals {
     ),
     exhaustion: clamp(readNumber(record.exhaustion, 0), 0, EXHAUSTION_PER_POINT * 8),
     air: clamp(readNumber(record.air, MAX_AIR), 0, MAX_AIR),
+    effects: sanitizeEffects(record.effects),
   };
 }
 
@@ -82,11 +87,14 @@ export class Vitals {
   air = MAX_AIR;
   armor = 0;
   dead = false;
+  effects: ActiveEffect[] = [];
 
   private exhaustion = 0;
   private regenTimer = 0;
   private starveTimer = 0;
   private drownTimer = 0;
+  private effectRegenTimer = 0;
+  private poisonTimer = 0;
   private invulnerable = 0;
   private readonly options: VitalsOptions;
 
@@ -97,6 +105,36 @@ export class Vitals {
 
   setArmor(points: number): void {
     this.armor = clamp(Number.isFinite(points) ? Math.round(points) : 0, 0, MAX_ARMOR);
+  }
+
+  addEffect(effect: ActiveEffect): void {
+    if (this.dead || effect.duration <= 0) return;
+    const existing = this.effects.find((entry) => entry.id === effect.id);
+    if (existing) {
+      existing.duration = Math.max(existing.duration, effect.duration);
+      existing.amplifier = Math.max(existing.amplifier, effect.amplifier);
+      return;
+    }
+    this.effects.push({ ...effect });
+  }
+
+  hasEffect(id: ActiveEffect['id']): boolean {
+    return this.effects.some((effect) => effect.id === id);
+  }
+
+  getSpeedMultiplier(): number {
+    const effect = this.effects.find((entry) => entry.id === Effect.SPEED);
+    return effect ? 1 + 0.2 * (effect.amplifier + 1) : 1;
+  }
+
+  getAttackBonus(): number {
+    const effect = this.effects.find((entry) => entry.id === Effect.STRENGTH);
+    return effect ? effect.amplifier + 1 : 0;
+  }
+
+  getDamageTakenMultiplier(): number {
+    const effect = this.effects.find((entry) => entry.id === Effect.RESISTANCE);
+    return effect ? Math.max(0.2, 1 - 0.2 * (effect.amplifier + 1)) : 1;
   }
 
   /** 疾跑、行走、挖掘等行为累积消耗，满 4 点消耗 1 点饱和度或饥饿值。 */
@@ -120,6 +158,35 @@ export class Vitals {
 
     if (this.invulnerable > 0) {
       this.invulnerable = Math.max(0, this.invulnerable - step);
+    }
+
+    for (let index = this.effects.length - 1; index >= 0; index -= 1) {
+      this.effects[index].duration -= step;
+      if (this.effects[index].duration <= 0) this.effects.splice(index, 1);
+    }
+
+    const poison = this.effects.find((effect) => effect.id === Effect.POISON);
+    if (poison) {
+      this.poisonTimer += step;
+      while (this.poisonTimer >= EFFECT_TICK_INTERVAL) {
+        this.poisonTimer -= EFFECT_TICK_INTERVAL;
+        if (this.health > 1) {
+          this.damage(Math.min(1, this.health - 1), 'poison', true);
+        }
+      }
+    } else {
+      this.poisonTimer = 0;
+    }
+
+    const regeneration = this.effects.find((effect) => effect.id === Effect.REGENERATION);
+    if (regeneration) {
+      this.effectRegenTimer += step;
+      while (this.effectRegenTimer >= EFFECT_TICK_INTERVAL) {
+        this.effectRegenTimer -= EFFECT_TICK_INTERVAL;
+        this.heal(1);
+      }
+    } else {
+      this.effectRegenTimer = 0;
     }
 
     if (headInWater) {
@@ -168,7 +235,9 @@ export class Vitals {
 
     const reduced = bypassArmor
       ? amount
-      : amount * (1 - Math.min(MAX_ARMOR, this.armor) * ARMOR_REDUCTION);
+      : amount *
+        (1 - Math.min(MAX_ARMOR, this.armor) * ARMOR_REDUCTION) *
+        this.getDamageTakenMultiplier();
     const actual = Math.min(this.health, Math.max(0, reduced));
     if (actual <= 0) return 0;
 
@@ -211,7 +280,10 @@ export class Vitals {
     this.regenTimer = 0;
     this.starveTimer = 0;
     this.drownTimer = 0;
+    this.effectRegenTimer = 0;
+    this.poisonTimer = 0;
     this.invulnerable = 0;
+    this.effects = [];
     this.dead = false;
   }
 
@@ -222,9 +294,12 @@ export class Vitals {
     this.saturation = data.saturation;
     this.exhaustion = data.exhaustion;
     this.air = data.air;
+    this.effects = data.effects ?? [];
     this.regenTimer = 0;
     this.starveTimer = 0;
     this.drownTimer = 0;
+    this.effectRegenTimer = 0;
+    this.poisonTimer = 0;
     this.invulnerable = 0;
     this.dead = false;
   }
@@ -236,6 +311,7 @@ export class Vitals {
       saturation: this.saturation,
       exhaustion: this.exhaustion,
       air: this.air,
+      effects: this.effects.map((effect) => ({ ...effect })),
     };
   }
 }

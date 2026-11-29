@@ -29,6 +29,15 @@ export class DebugPanel {
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (event.code !== 'F3' || event.repeat) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
     event.preventDefault();
     this.toggle();
   };

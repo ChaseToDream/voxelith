@@ -123,7 +123,13 @@ export class Player {
     );
   }
 
-  update(dt: number, input: InputState, world: World, allowSprint = true): void {
+  update(
+    dt: number,
+    input: InputState,
+    world: World,
+    allowSprint = true,
+    speedScale = 1,
+  ): void {
     const step = Math.min(dt, MAX_DELTA);
     if (step <= 0) return;
 
@@ -145,6 +151,7 @@ export class Player {
     if (this.fly) speed = FLY_SPEED;
     else if (this.inWater) speed = sprint ? SWIM_SPRINT_SPEED : SWIM_SPEED;
     else if (sprint) speed = SPRINT_SPEED;
+    speed *= Math.max(0.1, speedScale);
 
     this.vx = wishX * speed;
     this.vz = wishZ * speed;

@@ -1,4 +1,5 @@
 import type { Inventory, ItemStack } from '../core/inventory';
+import { itemDisplayName } from '../core/inventory';
 import { formatEnchantments } from '../core/enchantments';
 import { getItemDef } from '../core/items';
 import { tileIconUrl } from '../render/proceduralTiles';
@@ -51,7 +52,7 @@ export class Hotbar {
   get selectedName(): string {
     const stack = this.selectedStack;
     if (!stack) return '空手';
-    return getItemDef(stack.itemId)?.name ?? '空手';
+    return itemDisplayName(stack);
   }
 
   setIndex(index: number, notify = true): void {
@@ -102,7 +103,7 @@ export class Hotbar {
           stack.durability !== undefined && def.maxDurability
             ? ` · 耐久 ${stack.durability}/${def.maxDurability}`
             : '';
-        slotEl.title = `${def.name}${stack.count > 1 ? ` ×${stack.count}` : ''}${durabilityText}${enchantments ? ` · ${enchantments}` : ''}`;
+        slotEl.title = `${itemDisplayName(stack)}${stack.count > 1 ? ` ×${stack.count}` : ''}${durabilityText}${enchantments ? ` · ${enchantments}` : ''}`;
       } else {
         slotEl.title = '空槽';
       }
@@ -113,6 +114,15 @@ export class Hotbar {
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
     if (this.options.canSelect && !this.options.canSelect()) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
 
     if (event.code.startsWith('Digit')) {
       const digit = Number(event.code.slice(5));

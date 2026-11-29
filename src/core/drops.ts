@@ -39,6 +39,7 @@ export interface Drop {
   magnetized: boolean;
   durability?: number;
   enchantments?: Enchantments;
+  name?: string;
 }
 
 export interface DropVelocity {
@@ -74,6 +75,7 @@ export interface SerializedDrop {
   z: number;
   durability?: number;
   enchantments?: Enchantments;
+  name?: string;
 }
 
 export interface DropSystemOptions {
@@ -120,6 +122,7 @@ export function sanitizeDrops(value: unknown, maxDrops = MAX_DROPS): SerializedD
       z,
       durability: stack.durability,
       enchantments: stack.enchantments,
+      name: stack.name,
     });
   }
   return result;
@@ -219,6 +222,7 @@ export class DropSystem {
       magnetized: false,
       durability: clean.durability,
       enchantments: clean.enchantments,
+      name: clean.name,
     };
     this.nextId += 1;
     this.drops.push(drop);
@@ -249,13 +253,14 @@ export class DropSystem {
     let picked = 0;
 
     const take = (drop: Drop, index: number): void => {
-      if (drop.durability !== undefined || drop.enchantments) {
+      if (drop.durability !== undefined || drop.enchantments || drop.name) {
         if (!collectStack) return;
         const remaining = collectStack({
           itemId: drop.itemId,
           count: drop.count,
           durability: drop.durability,
           enchantments: drop.enchantments,
+          name: drop.name,
         });
         if (remaining >= drop.count) {
           drop.magnetized = false;
@@ -359,6 +364,7 @@ export class DropSystem {
       z: drop.z,
       durability: drop.durability,
       enchantments: drop.enchantments,
+      name: drop.name,
     }));
   }
 
@@ -372,6 +378,7 @@ export class DropSystem {
           count: saved.count,
           durability: saved.durability,
           enchantments: saved.enchantments,
+          name: saved.name,
         },
         saved.x,
         saved.y,
@@ -397,7 +404,7 @@ export class DropSystem {
     const radiusSq = this.mergeRadius * this.mergeRadius;
     for (const drop of this.drops) {
       if (drop.itemId !== itemId) continue;
-      if (drop.durability !== undefined || drop.enchantments) continue;
+      if (drop.durability !== undefined || drop.enchantments || drop.name) continue;
       if (drop.count + amount > def.maxStack) continue;
       const dx = drop.x - x;
       const dy = drop.y - y;

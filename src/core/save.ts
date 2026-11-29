@@ -1,5 +1,6 @@
 import { sanitizeChests } from './chests';
 import type { SerializedChests } from './chests';
+import type { SerializedBrewingStands } from './brewing';
 import { sanitizeDrops } from './drops';
 import type { SerializedDrop } from './drops';
 import type { SerializedFurnaces } from './furnaces';
@@ -32,6 +33,8 @@ export interface SaveV2 {
   chests: SerializedChests;
   /** 熔炉状态，键为 `x,y,z`；旧 v2 缺省为空。 */
   furnaces?: SerializedFurnaces;
+  /** 酿造台状态，键为 `x,y,z`；旧 v2 缺省为空。 */
+  brewing?: SerializedBrewingStands;
   /** 经验与等级；旧 v2 缺省为 0。 */
   xp?: SerializedXp;
   /** 生命/饥饿/氧气等生存数值；旧 v2 缺省为满状态。 */
@@ -144,6 +147,7 @@ function normalizeV2(value: SaveV2): SaveV2 {
     drops: sanitizeDrops(value.drops),
     chests: sanitizeChests(value.chests),
     furnaces: value.furnaces ?? {},
+    brewing: value.brewing ?? {},
     xp: value.xp,
     vitals: sanitizeVitals(value.vitals),
     edits: value.edits,

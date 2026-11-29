@@ -8,6 +8,11 @@ export const PROCEDURAL_TILES: ReadonlySet<TileName> = new Set<TileName>([
   'diamond_ore',
   'redstone_ore',
   'lapis_ore',
+  'iron_block',
+  'anvil_top',
+  'anvil_side',
+  'brewing_stand_top',
+  'brewing_stand_side',
   'furnace_top',
   'furnace_side',
   'furnace_front',
@@ -22,6 +27,14 @@ export const PROCEDURAL_TILES: ReadonlySet<TileName> = new Set<TileName>([
   'diamond',
   'redstone',
   'lapis_lazuli',
+  'glass_bottle',
+  'water_bottle',
+  'potion_healing',
+  'potion_greater_healing',
+  'potion_swiftness',
+  'potion_strength',
+  'potion_poison',
+  'potion_resistance',
   'stick',
   'wood_pickaxe',
   'wood_axe',
@@ -294,7 +307,81 @@ function drawMeat(px: Pixel, cooked: boolean, rotten: boolean): void {
   px(10, 10, 2, 1, dark);
 }
 
-/** 把程序化切片绘制到图集的一个格子里。 */
+function drawIronBlock(px: Pixel): void {
+  px(0, 0, 16, 16, '#8f9499');
+  px(1, 1, 14, 14, '#c9ced3');
+  px(2, 2, 12, 12, '#aeb4b9');
+  px(3, 3, 10, 10, '#d9dee3');
+  px(4, 4, 8, 8, '#c2c7cc');
+  px(2, 2, 12, 1, '#eef2f5');
+  px(2, 13, 12, 1, '#7e858b');
+}
+
+function drawAnvilTop(px: Pixel): void {
+  px(0, 0, 16, 16, '#4c5054');
+  px(1, 1, 14, 14, '#71777c');
+  px(2, 2, 12, 12, '#5b6065');
+  px(3, 3, 10, 8, '#8c9298');
+  px(4, 4, 8, 5, '#a5abb1');
+  px(5, 5, 6, 2, '#bcc2c8');
+  px(2, 11, 12, 3, '#3f4347');
+}
+
+function drawAnvilSide(px: Pixel): void {
+  px(0, 0, 16, 16, '#4c5054');
+  px(1, 1, 14, 14, '#6b7075');
+  px(2, 2, 12, 4, '#8a9096');
+  px(3, 3, 10, 2, '#aab0b6');
+  px(4, 6, 8, 4, '#5a5f64');
+  px(3, 10, 10, 4, '#777d82');
+  px(2, 14, 12, 1, '#3d4145');
+}
+
+function drawBrewingTop(px: Pixel): void {
+  px(0, 0, 16, 16, '#5a4a3a');
+  px(1, 1, 14, 14, '#8a7356');
+  px(3, 3, 4, 4, '#3a3a3a');
+  px(9, 3, 4, 4, '#3a3a3a');
+  px(6, 8, 4, 5, '#b8b8b8');
+  px(7, 7, 2, 2, '#d8d8d8');
+  px(6, 13, 4, 2, '#6b5a45');
+}
+
+function drawBrewingSide(px: Pixel): void {
+  px(0, 0, 16, 16, '#5a4a3a');
+  px(1, 1, 14, 14, '#8a7356');
+  px(2, 2, 12, 2, '#a58a68');
+  px(3, 5, 2, 8, '#3f3f3f');
+  px(7, 5, 2, 8, '#3f3f3f');
+  px(11, 5, 2, 8, '#3f3f3f');
+  px(3, 12, 10, 2, '#6b5a45');
+}
+
+function drawPotion(px: Pixel, liquid: string, liquidLight: string): void {
+  px(6, 2, 4, 2, '#cfd8dd');
+  px(5, 4, 6, 2, '#e8eef2');
+  px(4, 6, 8, 8, '#e8eef2');
+  px(5, 14, 6, 1, '#b8c2c8');
+  px(5, 9, 6, 4, liquid);
+  px(6, 10, 2, 2, liquidLight);
+  px(4, 6, 1, 7, '#f8fbfd');
+}
+
+function drawBottle(px: Pixel, water: boolean): void {
+  px(6, 2, 4, 2, '#cfd8dd');
+  px(5, 4, 6, 2, '#e8eef2');
+  px(4, 6, 8, 8, '#e8eef2');
+  px(5, 14, 6, 1, '#b8c2c8');
+  if (water) {
+    px(5, 9, 6, 4, '#3a7bd5');
+    px(6, 10, 2, 2, '#7db4ff');
+  } else {
+    px(5, 8, 6, 5, '#c9d6dd');
+  }
+  px(4, 6, 1, 7, '#f8fbfd');
+}
+
+
 export function drawProceduralTile(
   context: CanvasRenderingContext2D,
   name: TileName,
@@ -312,6 +399,11 @@ export function drawProceduralTile(
   else if (name === 'diamond_ore') drawOre(px, ['#37c6c0', '#8ff7ea', '#1f8f84']);
   else if (name === 'redstone_ore') drawOre(px, ['#c23a3a', '#ff6a6a', '#7a1a1a']);
   else if (name === 'lapis_ore') drawOre(px, ['#2a5bd0', '#6a9aff', '#1a3a8a']);
+  else if (name === 'iron_block') drawIronBlock(px);
+  else if (name === 'anvil_top') drawAnvilTop(px);
+  else if (name === 'anvil_side') drawAnvilSide(px);
+  else if (name === 'brewing_stand_top') drawBrewingTop(px);
+  else if (name === 'brewing_stand_side') drawBrewingSide(px);
   else if (name === 'furnace_top') drawFurnaceTop(px);
   else if (name === 'furnace_side') drawFurnaceSide(px);
   else if (name === 'furnace_front') drawFurnaceFront(px);
@@ -326,6 +418,14 @@ export function drawProceduralTile(
   else if (name === 'diamond') drawDiamondGem(px, '#3fd6c4', '#a8fff2', '#1f8f84');
   else if (name === 'redstone') drawLump(px, '#c23a3a', '#ff6a6a', '#7a1a1a');
   else if (name === 'lapis_lazuli') drawDiamondGem(px, '#2a5bd0', '#8fb4ff', '#132a6a');
+  else if (name === 'glass_bottle') drawBottle(px, false);
+  else if (name === 'water_bottle') drawBottle(px, true);
+  else if (name === 'potion_healing') drawPotion(px, '#d63a4a', '#ff8a96');
+  else if (name === 'potion_greater_healing') drawPotion(px, '#a51fc4', '#e58aff');
+  else if (name === 'potion_swiftness') drawPotion(px, '#2fa9c4', '#8ce7ff');
+  else if (name === 'potion_strength') drawPotion(px, '#c44a1f', '#ff9a66');
+  else if (name === 'potion_poison') drawPotion(px, '#5a8a2a', '#9ad45a');
+  else if (name === 'potion_resistance') drawPotion(px, '#4a5a8a', '#9aaad4');
   else if (name === 'stick') drawStick(px);
   else if (name.endsWith('_pickaxe') || name.endsWith('_axe') || name.endsWith('_shovel') || name.endsWith('_sword')) drawTool(px, name);
   else if (name.endsWith('_helmet') || name.endsWith('_chestplate') || name.endsWith('_leggings') || name.endsWith('_boots')) drawArmor(px, name);

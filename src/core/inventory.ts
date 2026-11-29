@@ -10,6 +10,8 @@ export interface ItemStack {
   durability?: number;
   /** 附魔等级表。 */
   enchantments?: Enchantments;
+  /** 铁砧重命名后的自定义名称。 */
+  name?: string;
 }
 
 export type SlotArea = 'main' | 'hotbar';
@@ -36,11 +38,18 @@ export function createItemStack(itemId: number, count = 1): ItemStack | null {
   return stack;
 }
 
+/** 物品显示名：自定义名称优先。 */
+export function itemDisplayName(stack: ItemStack): string {
+  if (stack.name) return stack.name;
+  return getItemDef(stack.itemId)?.name ?? '未知物品';
+}
+
 /** 两个堆是否可合并：同物品、无耐久/附魔差异、且未达堆叠上限。 */
 export function canMergeStacks(a: ItemStack, b: ItemStack): boolean {
   if (a.itemId !== b.itemId) return false;
   if (a.durability !== undefined || b.durability !== undefined) return false;
   if (a.enchantments || b.enchantments) return false;
+  if (a.name || b.name) return false;
   const def = getItemDef(a.itemId);
   return !!def && a.count + b.count <= def.maxStack;
 }
@@ -49,6 +58,7 @@ function copyStack(stack: ItemStack): ItemStack {
   const copy: ItemStack = { itemId: stack.itemId, count: stack.count };
   if (stack.durability !== undefined) copy.durability = stack.durability;
   if (stack.enchantments) copy.enchantments = { ...stack.enchantments };
+  if (stack.name) copy.name = stack.name;
   return copy;
 }
 
@@ -78,6 +88,11 @@ export function sanitizeItemStack(value: unknown): ItemStack | null {
 
   const enchantments = sanitizeEnchantments(record.enchantments);
   if (enchantments && def.enchantable) stack.enchantments = enchantments;
+
+  if (typeof record.name === 'string') {
+    const name = record.name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 32);
+    if (name) stack.name = name;
+  }
 
   return stack;
 }
@@ -239,7 +254,7 @@ export class Inventory {
       for (const stack of slots) {
         if (remaining <= 0) return 0;
         if (!stack || stack.itemId !== itemId) continue;
-        if (stack.durability !== undefined || stack.enchantments) continue;
+        if (stack.durability !== undefined || stack.enchantments || stack.name) continue;
         const space = def.maxStack - stack.count;
         if (space <= 0) continue;
         const moved = Math.min(space, remaining);
@@ -274,6 +289,18 @@ export class Inventory {
         for (let index = 0; index < slots.length; index += 1) {
           if (slots[index]) continue;
           slots[index] = clean;
+          return 0;
+        }
+      }
+      return clean.count;
+    }
+
+    if (clean.name || clean.enchantments) {
+      for (const area of ['hotbar', 'main'] as const) {
+        const slots = this.slots(area);
+        for (let index = 0; index < slots.length; index += 1) {
+          if (slots[index]) continue;
+          slots[index] = { ...clean };
           return 0;
         }
       }
@@ -327,11 +354,11 @@ export class Inventory {
 
     let space = 0;
     for (const stack of this.hotbar) {
-      space += stack ? (stack.itemId === itemId && stack.durability === undefined && !stack.enchantments ? def.maxStack - stack.count : 0) : def.maxStack;
+      space += stack ? (stack.itemId === itemId && stack.durability === undefined && !stack.enchantments && !stack.name ? def.maxStack - stack.count : 0) : def.maxStack;
       if (space >= count) return true;
     }
     for (const stack of this.main) {
-      space += stack ? (stack.itemId === itemId && stack.durability === undefined && !stack.enchantments ? def.maxStack - stack.count : 0) : def.maxStack;
+      space += stack ? (stack.itemId === itemId && stack.durability === undefined && !stack.enchantments && !stack.name ? def.maxStack - stack.count : 0) : def.maxStack;
       if (space >= count) return true;
     }
     return space >= count;
@@ -393,7 +420,7 @@ export class Inventory {
       for (const stack of targetSlots) {
         if (source.count <= 0) break;
         if (!stack || stack.itemId !== source.itemId) continue;
-        if (stack.durability !== undefined || stack.enchantments) continue;
+        if (stack.durability !== undefined || stack.enchantments || stack.name) continue;
         const space = def.maxStack - stack.count;
         if (space <= 0) continue;
         const moved = Math.min(space, source.count);

@@ -77,6 +77,15 @@ export class PlayerControls {
   };
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
     if (event.code === 'Space') event.preventDefault();
     if (event.code === 'KeyF' && !event.repeat) this.player.toggleFly();
 
